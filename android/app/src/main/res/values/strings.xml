@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Minha Água</string>
+    <string name="widget_nome">Minha Água</string>
+    <string name="widget_descricao">Progresso do dia e botões para registrar água</string>
+</resources>

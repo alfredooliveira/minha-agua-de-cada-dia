@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Minha Água De Cada Dia</title>
+  <link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+  <header id="topo">
+    <div class="titulo">💧 Minha Água <span>De Cada Dia</span></div>
+  </header>
+
+  <main id="conteudo"></main>
+
+  <nav id="abas">
+    <button data-aba="hoje" class="ativa"><b>💧</b>Hoje</button>
+    <button data-aba="historico"><b>📅</b>Histórico</button>
+    <button data-aba="graficos"><b>📊</b>Gráficos</button>
+    <button data-aba="tags"><b>🏷️</b>Tags</button>
+    <button data-aba="ajustes"><b>⚙️</b>Ajustes</button>
+  </nav>
+
+  <div id="fundo-janela" class="oculto"></div>
+  <section id="janela" class="oculto"></section>
+  <div id="aviso" class="oculto"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

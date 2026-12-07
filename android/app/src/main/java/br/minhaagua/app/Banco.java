@@ -1,0 +1,793 @@
+package br.minhaagua.app;
+
+import android.content.ContentValues;
+import android.content.Context;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteOpenHelper;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.text.SimpleDateFormat;
+import java.util.Calendar;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Todos os dados do app, guardados só neste celular (SQLite).
+ * Usado pela tela (MainActivity), pelas tags (TagActivity), pelo widget e pelos lembretes.
+ */
+public final class Banco extends SQLiteOpenHelper {
+
+    public static final String URI_TAG = "minhaagua://local/";
+    public static final int ML_MAXIMO = 5000;
+
+    private static Banco unico;
+    private final Context ctx;
+
+    public static synchronized Banco de(Context c) {
+        if (unico == null) unico = new Banco(c.getApplicationContext());
+        return unico;
+    }
+
+    private Banco(Context c) {
+        super(c, "minhaagua.db", null, 1);
+        ctx = c;
+    }
+
+    // ------------------------------------------------------------------ criação
+
+    @Override
+    public void onCreate(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE registros (id INTEGER PRIMARY KEY AUTOINCREMENT, quando INTEGER NOT NULL, ml INTEGER NOT NULL, "
+            + "bebida TEXT NOT NULL DEFAULT 'agua', local_id INTEGER, motivo TEXT NOT NULL DEFAULT '', origem TEXT NOT NULL DEFAULT 'app')");
+        db.execSQL("CREATE INDEX registros_quando ON registros(quando)");
+        db.execSQL("CREATE TABLE locais (id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL, ml INTEGER NOT NULL, "
+            + "icone TEXT NOT NULL DEFAULT '💧', ativo INTEGER NOT NULL DEFAULT 1, tag_gravada INTEGER NOT NULL DEFAULT 0, ordem INTEGER NOT NULL DEFAULT 0)");
+        db.execSQL("CREATE TABLE bebidas (codigo TEXT PRIMARY KEY, nome TEXT NOT NULL, icone TEXT NOT NULL, conta_meta INTEGER NOT NULL, "
+            + "ml INTEGER NOT NULL, ativo INTEGER NOT NULL DEFAULT 1, ordem INTEGER NOT NULL DEFAULT 0)");
+        db.execSQL("CREATE TABLE ajustes (chave TEXT PRIMARY KEY, valor TEXT NOT NULL)");
+        db.execSQL("CREATE TABLE metas_dia (dia TEXT PRIMARY KEY, meta INTEGER NOT NULL)");
+
+        String[][] locais = {
+            {"Geladeira", "250", "🧊"},
+            {"Dispensador de água", "250", "🚰"},
+            {"Trabalho", "500", "💼"},
+            {"Garrafa de deslocamento", "1000", "🎒"},
+        };
+        for (int i = 0; i < locais.length; i++) {
+            ContentValues v = new ContentValues();
+            v.put("nome", locais[i][0]);
+            v.put("ml", Integer.parseInt(locais[i][1]));
+            v.put("icone", locais[i][2]);
+            v.put("ordem", i + 1);
+            db.insert("locais", null, v);
+        }
+
+        // codigo, nome, ícone, conta na meta, ml padrão
+        Object[][] bebidas = {
+            {"agua", "Água", "💧", 1, 250},
+            {"agua_saborizada", "Água saborizada", "🍋", 1, 300},
+            {"cafe", "Café", "☕", 0, 100},
+            {"cha", "Chá", "🍵", 0, 200},
+            {"suco", "Suco", "🧃", 0, 300},
+            {"leite", "Leite", "🥛", 0, 200},
+            {"refrigerante", "Refrigerante", "🥤", 0, 350},
+            {"isotonico", "Isotônico", "⚡", 0, 500},
+            {"agua_coco", "Água de coco", "🥥", 0, 300},
+            {"cerveja", "Cerveja", "🍺", 0, 350},
+            {"vinho", "Vinho", "🍷", 0, 150},
+            {"outra", "Outra", "🍶", 0, 200},
+        };
+        for (int i = 0; i < bebidas.length; i++) {
+            ContentValues v = new ContentValues();
+            v.put("codigo", (String) bebidas[i][0]);
+            v.put("nome", (String) bebidas[i][1]);
+            v.put("icone", (String) bebidas[i][2]);
+            v.put("conta_meta", (Integer) bebidas[i][3]);
+            v.put("ml", (Integer) bebidas[i][4]);
+            v.put("ordem", i + 1);
+            db.insert("bebidas", null, v);
+        }
+    }
+
+    @Override
+    public void onUpgrade(SQLiteDatabase db, int antiga, int nova) { }
+
+    // ------------------------------------------------------------------ ajustes
+
+    /** Ajustes que a pessoa pode mudar na tela, com o valor de fábrica. */
+    private static final Map<String, String> PADRAO = new LinkedHashMap<>();
+    static {
+        PADRAO.put("peso", "80");
+        PADRAO.put("nascimento", "1972-02-19");
+        PADRAO.put("meta_manual", "0");
+        PADRAO.put("acordar", "05:00");
+        PADRAO.put("dormir", "22:00");
+        PADRAO.put("meta_ate", "20:00");
+        PADRAO.put("lembretes", "1");
+        PADRAO.put("copo_lembrete", "250");
+        PADRAO.put("botoes_app", "200,500");
+        PADRAO.put("botoes_widget", "250,500");
+        PADRAO.put("ultimo_backup", "0");
+    }
+
+    public String aj(String chave) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT valor FROM ajustes WHERE chave=?", new String[]{chave})) {
+            if (c.moveToFirst()) return c.getString(0);
+        }
+        String p = PADRAO.get(chave);
+        return p == null ? "" : p;
+    }
+
+    public int ajInt(String chave) {
+        try { return Integer.parseInt(aj(chave).trim()); } catch (Exception e) { return 0; }
+    }
+
+    public long ajLong(String chave) {
+        try { return Long.parseLong(aj(chave).trim()); } catch (Exception e) { return 0; }
+    }
+
+    public void defAj(String chave, String valor) {
+        ContentValues v = new ContentValues();
+        v.put("chave", chave);
+        v.put("valor", valor);
+        getWritableDatabase().insertWithOnConflict("ajustes", null, v, SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
+    public JSONObject ajustesJson() throws Exception {
+        JSONObject o = new JSONObject();
+        for (String k : PADRAO.keySet()) o.put(k, aj(k));
+        return o;
+    }
+
+    /** Confere e grava os ajustes vindos da tela. Devolve null se deu certo, ou a mensagem do problema. */
+    public String salvarAjustes(JSONObject novos) throws Exception {
+        Map<String, String> v = new HashMap<>();
+        for (String k : PADRAO.keySet()) v.put(k, novos.has(k) ? novos.getString(k).trim() : aj(k));
+
+        int peso = inteiro(v.get("peso"));
+        if (peso < 20 || peso > 300) return "Peso deve ficar entre 20 e 300 kg.";
+        if (dataValida(v.get("nascimento")) == null) return "Data de nascimento inválida.";
+        int manual = inteiro(v.get("meta_manual"));
+        if (manual != 0 && (manual < 500 || manual > 8000)) return "A meta manual deve ficar entre 500 e 8000 ml (ou 0 para usar a calculada).";
+        int acordar = minutos(v.get("acordar")), dormir = minutos(v.get("dormir")), ate = minutos(v.get("meta_ate"));
+        if (acordar < 0 || dormir < 0 || ate < 0) return "Horário inválido.";
+        if (!(acordar < ate && ate <= dormir)) return "Os horários devem seguir a ordem: acordar, meta cumprida até, dormir.";
+        int copo = inteiro(v.get("copo_lembrete"));
+        if (copo < 50 || copo > 2000) return "O copo do lembrete deve ficar entre 50 e 2000 ml.";
+        for (String k : new String[]{"botoes_app", "botoes_widget"}) {
+            String[] p = v.get(k).split(",");
+            if (p.length != 2) return "Os botões precisam de dois valores.";
+            for (String s : p) { int n = inteiro(s); if (n < 10 || n > ML_MAXIMO) return "Valor de botão inválido: " + s.trim(); }
+        }
+        if (!"0".equals(v.get("lembretes")) && !"1".equals(v.get("lembretes"))) return "Valor de lembretes inválido.";
+
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            for (Map.Entry<String, String> e : v.entrySet()) {
+                if (e.getKey().equals("ultimo_backup")) continue;
+                defAj(e.getKey(), e.getValue());
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        guardarMetaDeHoje();
+        return null;
+    }
+
+    // ------------------------------------------------------------------ datas
+
+    public static String dia(long ms) {
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date(ms));
+    }
+
+    public static String hoje() {
+        return dia(System.currentTimeMillis());
+    }
+
+    /** Converte "aaaa-mm-dd" num calendário à meia-noite local; null se inválida. */
+    public static Calendar dataValida(String d) {
+        if (d == null || !d.matches("\\d{4}-\\d{2}-\\d{2}")) return null;
+        try {
+            SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+            f.setLenient(false);
+            Calendar c = Calendar.getInstance();
+            c.setTime(f.parse(d));
+            c.set(Calendar.HOUR_OF_DAY, 0);
+            c.set(Calendar.MINUTE, 0);
+            c.set(Calendar.SECOND, 0);
+            c.set(Calendar.MILLISECOND, 0);
+            return c;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public static long inicioDoDia(String d) {
+        Calendar c = dataValida(d);
+        return c == null ? 0 : c.getTimeInMillis();
+    }
+
+    public static long fimDoDia(String d) {
+        Calendar c = dataValida(d);
+        if (c == null) return 0;
+        c.add(Calendar.DAY_OF_MONTH, 1);
+        return c.getTimeInMillis();
+    }
+
+    public static String somarDias(String d, int n) {
+        Calendar c = dataValida(d);
+        if (c == null) return d;
+        c.add(Calendar.DAY_OF_MONTH, n);
+        return dia(c.getTimeInMillis());
+    }
+
+    /** "05:30" → 330; -1 se inválido. */
+    public static int minutos(String hhmm) {
+        if (hhmm == null || !hhmm.matches("\\d{1,2}:\\d{2}")) return -1;
+        String[] p = hhmm.split(":");
+        int h = Integer.parseInt(p[0]), m = Integer.parseInt(p[1]);
+        if (h > 23 || m > 59) return -1;
+        return h * 60 + m;
+    }
+
+    public static int minutosAgora() {
+        Calendar c = Calendar.getInstance();
+        return c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
+    }
+
+    private static int inteiro(String s) {
+        try { return Integer.parseInt(s.trim()); } catch (Exception e) { return -1; }
+    }
+
+    // ------------------------------------------------------------------ meta
+
+    /** Idade completa na data informada. */
+    public int idadeEm(String d) {
+        Calendar nasc = dataValida(aj("nascimento"));
+        Calendar data = dataValida(d);
+        if (nasc == null || data == null) return 40;
+        int idade = data.get(Calendar.YEAR) - nasc.get(Calendar.YEAR);
+        int mesD = data.get(Calendar.MONTH), mesN = nasc.get(Calendar.MONTH);
+        if (mesD < mesN || (mesD == mesN && data.get(Calendar.DAY_OF_MONTH) < nasc.get(Calendar.DAY_OF_MONTH))) idade--;
+        return idade;
+    }
+
+    /** ml por kg conforme a idade: até 17 anos 40; 18 a 54 anos 35; 55 a 65 anos 30; 66 ou mais 25. */
+    public static int mlPorKg(int idade) {
+        if (idade < 18) return 40;
+        if (idade < 55) return 35;
+        if (idade < 66) return 30;
+        return 25;
+    }
+
+    public int metaCalculada(String d) {
+        int v = ajInt("peso") * mlPorKg(idadeEm(d));
+        return Math.round(v / 10f) * 10;
+    }
+
+    /** Meta de hoje: a manual, se houver, senão a calculada pelo peso e pela idade. */
+    public int metaAtual() {
+        int manual = ajInt("meta_manual");
+        return manual > 0 ? manual : metaCalculada(hoje());
+    }
+
+    /** Guarda a meta de hoje, para que mudar o peso ou a meta depois não altere os dias passados. */
+    public void guardarMetaDeHoje() {
+        ContentValues v = new ContentValues();
+        v.put("dia", hoje());
+        v.put("meta", metaAtual());
+        getWritableDatabase().insertWithOnConflict("metas_dia", null, v, SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
+    public int metaDoDia(String d) {
+        if (d.equals(hoje())) return metaAtual();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT meta FROM metas_dia WHERE dia=?", new String[]{d})) {
+            if (c.moveToFirst()) return c.getInt(0);
+        }
+        int manual = ajInt("meta_manual");
+        return manual > 0 ? manual : metaCalculada(d);
+    }
+
+    public JSONObject metaInfo() throws Exception {
+        String h = hoje();
+        int idade = idadeEm(h);
+        JSONObject o = new JSONObject();
+        o.put("meta", metaAtual());
+        o.put("manual", ajInt("meta_manual"));
+        o.put("calculada", metaCalculada(h));
+        o.put("idade", idade);
+        o.put("mlPorKg", mlPorKg(idade));
+        o.put("peso", ajInt("peso"));
+        // Próximo aniversário: a meta calculada muda se a faixa de idade mudar.
+        Calendar nasc = dataValida(aj("nascimento"));
+        if (nasc != null) {
+            Calendar prox = dataValida(h);
+            prox.set(Calendar.DAY_OF_MONTH, 1);
+            prox.set(Calendar.MONTH, nasc.get(Calendar.MONTH));
+            prox.set(Calendar.DAY_OF_MONTH, Math.min(nasc.get(Calendar.DAY_OF_MONTH), prox.getActualMaximum(Calendar.DAY_OF_MONTH)));
+            if (dia(prox.getTimeInMillis()).compareTo(h) <= 0) prox.add(Calendar.YEAR, 1);
+            String dProx = dia(prox.getTimeInMillis());
+            int novaIdade = idadeEm(dProx);
+            if (mlPorKg(novaIdade) != mlPorKg(idade)) {
+                JSONObject p = new JSONObject();
+                p.put("dia", dProx);
+                p.put("idade", novaIdade);
+                p.put("mlPorKg", mlPorKg(novaIdade));
+                p.put("meta", metaCalculada(dProx));
+                o.put("proxima", p);
+            }
+        }
+        return o;
+    }
+
+    /** Quanto já deveria ter sido bebido até agora para cumprir a meta no horário combinado. */
+    public int esperadoAgora(int meta) {
+        int m = minutosAgora(), ini = minutos(aj("acordar")), fim = minutos(aj("meta_ate"));
+        if (ini < 0 || fim <= ini) return 0;
+        if (m <= ini) return 0;
+        if (m >= fim) return meta;
+        return Math.round(meta * (m - ini) / (float) (fim - ini));
+    }
+
+    // ------------------------------------------------------------------ registros
+
+    /** Soma do que conta para a meta (água e água saborizada) entre os dois instantes. */
+    public int aguaEntre(long ini, long fim) {
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT COALESCE(SUM(r.ml),0) FROM registros r JOIN bebidas b ON b.codigo=r.bebida "
+                    + "WHERE b.conta_meta=1 AND r.quando>=? AND r.quando<?",
+                new String[]{String.valueOf(ini), String.valueOf(fim)})) {
+            return c.moveToFirst() ? c.getInt(0) : 0;
+        }
+    }
+
+    public int aguaDoDia(String d) {
+        return aguaEntre(inicioDoDia(d), fimDoDia(d));
+    }
+
+    public int aguaDeHoje() {
+        return aguaDoDia(hoje());
+    }
+
+    public boolean bebidaExiste(String codigo) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT 1 FROM bebidas WHERE codigo=?", new String[]{codigo})) {
+            return c.moveToFirst();
+        }
+    }
+
+    public boolean localExiste(long id) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT 1 FROM locais WHERE id=?", new String[]{String.valueOf(id)})) {
+            return c.moveToFirst();
+        }
+    }
+
+    /**
+     * Grava um registro. localId &lt;= 0 quer dizer "sem local".
+     * Devolve o id do registro novo. Depois avisa o widget e os lembretes.
+     */
+    public long registrar(int ml, String bebida, long localId, String motivo, String origem, long quando) {
+        if (ml < 1 || ml > ML_MAXIMO) throw new IllegalArgumentException("Quantidade deve ficar entre 1 e " + ML_MAXIMO + " ml.");
+        if (bebida == null || !bebidaExiste(bebida)) throw new IllegalArgumentException("Bebida desconhecida.");
+        if (localId > 0 && !localExiste(localId)) throw new IllegalArgumentException("Local desconhecido.");
+        String h = hoje();
+        int antes = aguaDeHoje();
+        guardarMetaDeHoje();
+
+        ContentValues v = new ContentValues();
+        v.put("quando", quando);
+        v.put("ml", ml);
+        v.put("bebida", bebida);
+        if (localId > 0) v.put("local_id", localId); else v.putNull("local_id");
+        v.put("motivo", motivo == null ? "" : motivo.trim());
+        v.put("origem", origem == null ? "app" : origem);
+        long id = getWritableDatabase().insert("registros", null, v);
+
+        int depois = aguaDeHoje();
+        int meta = metaAtual();
+        if (antes < meta && depois >= meta && !h.equals(aj("meta_batida_avisada"))) {
+            defAj("meta_batida_avisada", h);
+            Avisos.parabens(ctx, depois, meta, sequencia());
+        }
+        Avisos.dadosMudaram(ctx);
+        return id;
+    }
+
+    /** Altera um registro existente (campos presentes no JSON). */
+    public void editar(JSONObject o) throws Exception {
+        long id = o.getLong("id");
+        ContentValues v = new ContentValues();
+        if (o.has("ml")) {
+            int ml = o.getInt("ml");
+            if (ml < 1 || ml > ML_MAXIMO) throw new IllegalArgumentException("Quantidade deve ficar entre 1 e " + ML_MAXIMO + " ml.");
+            v.put("ml", ml);
+        }
+        if (o.has("quando")) {
+            long q = o.getLong("quando");
+            if (q > System.currentTimeMillis() + 60000) throw new IllegalArgumentException("O horário não pode ficar no futuro.");
+            v.put("quando", q);
+        }
+        if (o.has("bebida")) {
+            String b = o.getString("bebida");
+            if (!bebidaExiste(b)) throw new IllegalArgumentException("Bebida desconhecida.");
+            v.put("bebida", b);
+        }
+        if (o.has("local")) {
+            long l = o.optLong("local", 0);
+            if (l > 0 && !localExiste(l)) throw new IllegalArgumentException("Local desconhecido.");
+            if (l > 0) v.put("local_id", l); else v.putNull("local_id");
+        }
+        if (o.has("motivo")) v.put("motivo", o.getString("motivo").trim());
+        if (v.size() > 0) getWritableDatabase().update("registros", v, "id=?", new String[]{String.valueOf(id)});
+        Avisos.dadosMudaram(ctx);
+    }
+
+    public void alterarMl(long id, int ml) {
+        if (ml < 1 || ml > ML_MAXIMO) throw new IllegalArgumentException("Quantidade inválida.");
+        ContentValues v = new ContentValues();
+        v.put("ml", ml);
+        getWritableDatabase().update("registros", v, "id=?", new String[]{String.valueOf(id)});
+        Avisos.dadosMudaram(ctx);
+    }
+
+    public void apagar(long id) {
+        getWritableDatabase().delete("registros", "id=?", new String[]{String.valueOf(id)});
+        Avisos.dadosMudaram(ctx);
+    }
+
+    /** Id de um registro feito por essa tag há menos de 'ms' milissegundos (para não registrar duas vezes); -1 se não houver. */
+    public long registroRecenteDaTag(long localId, long ms) {
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT id FROM registros WHERE local_id=? AND origem='tag' AND quando>=? ORDER BY quando DESC LIMIT 1",
+                new String[]{String.valueOf(localId), String.valueOf(System.currentTimeMillis() - ms)})) {
+            return c.moveToFirst() ? c.getLong(0) : -1;
+        }
+    }
+
+    public JSONObject registro(long id) throws Exception {
+        JSONArray a = consultarRegistros("r.id=?", new String[]{String.valueOf(id)});
+        return a.length() > 0 ? a.getJSONObject(0) : null;
+    }
+
+    public JSONArray registros(long ini, long fim) throws Exception {
+        return consultarRegistros("r.quando>=? AND r.quando<?", new String[]{String.valueOf(ini), String.valueOf(fim)});
+    }
+
+    private JSONArray consultarRegistros(String onde, String[] args) throws Exception {
+        JSONArray a = new JSONArray();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT r.id, r.quando, r.ml, r.bebida, r.local_id, r.motivo, r.origem, COALESCE(b.conta_meta,0) "
+                    + "FROM registros r LEFT JOIN bebidas b ON b.codigo=r.bebida WHERE " + onde + " ORDER BY r.quando",
+                args)) {
+            while (c.moveToNext()) {
+                JSONObject o = new JSONObject();
+                o.put("id", c.getLong(0));
+                o.put("quando", c.getLong(1));
+                o.put("ml", c.getInt(2));
+                o.put("bebida", c.getString(3));
+                o.put("local", c.isNull(4) ? 0 : c.getLong(4));
+                o.put("motivo", c.getString(5));
+                o.put("origem", c.getString(6));
+                o.put("contaMeta", c.getInt(7) == 1);
+                a.put(o);
+            }
+        }
+        return a;
+    }
+
+    /** Dias seguidos com a meta cumprida (hoje entra se já foi cumprida). */
+    public int sequencia() {
+        String d = hoje();
+        int n = aguaDoDia(d) >= metaDoDia(d) ? 1 : 0;
+        // Soma por dia de uma vez só, para os últimos 3 anos.
+        String inicio = somarDias(d, -1100);
+        Map<String, Integer> somas = new HashMap<>();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT r.quando, r.ml FROM registros r JOIN bebidas b ON b.codigo=r.bebida WHERE b.conta_meta=1 AND r.quando>=? AND r.quando<?",
+                new String[]{String.valueOf(inicioDoDia(inicio)), String.valueOf(inicioDoDia(d))})) {
+            while (c.moveToNext()) {
+                String k = dia(c.getLong(0));
+                Integer s = somas.get(k);
+                somas.put(k, (s == null ? 0 : s) + c.getInt(1));
+            }
+        }
+        String x = somarDias(d, -1);
+        while (x.compareTo(inicio) >= 0) {
+            Integer s = somas.get(x);
+            if (s == null || s < metaDoDia(x)) break;
+            n++;
+            x = somarDias(x, -1);
+        }
+        return n;
+    }
+
+    // ------------------------------------------------------------------ locais e bebidas
+
+    public JSONObject local(long id) throws Exception {
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT id, nome, ml, icone, ativo, tag_gravada, ordem FROM locais WHERE id=?", new String[]{String.valueOf(id)})) {
+            return c.moveToFirst() ? localJson(c) : null;
+        }
+    }
+
+    private static JSONObject localJson(Cursor c) throws Exception {
+        JSONObject o = new JSONObject();
+        o.put("id", c.getLong(0));
+        o.put("nome", c.getString(1));
+        o.put("ml", c.getInt(2));
+        o.put("icone", c.getString(3));
+        o.put("ativo", c.getInt(4) == 1);
+        o.put("tagGravada", c.getLong(5));
+        o.put("ordem", c.getInt(6));
+        return o;
+    }
+
+    public JSONArray locais() throws Exception {
+        JSONArray a = new JSONArray();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT id, nome, ml, icone, ativo, tag_gravada, ordem FROM locais ORDER BY ordem, id", null)) {
+            while (c.moveToNext()) a.put(localJson(c));
+        }
+        return a;
+    }
+
+    public long salvarLocal(JSONObject o) throws Exception {
+        String nome = o.optString("nome", "").trim();
+        int ml = o.optInt("ml", 0);
+        String icone = o.optString("icone", "💧").trim();
+        if (nome.isEmpty() || nome.length() > 40) throw new IllegalArgumentException("Dê um nome ao local (até 40 letras).");
+        if (ml < 10 || ml > ML_MAXIMO) throw new IllegalArgumentException("Quantidade deve ficar entre 10 e " + ML_MAXIMO + " ml.");
+        if (icone.isEmpty()) icone = "💧";
+        ContentValues v = new ContentValues();
+        v.put("nome", nome);
+        v.put("ml", ml);
+        v.put("icone", icone);
+        v.put("ativo", 1);
+        long id = o.optLong("id", 0);
+        if (id > 0) {
+            getWritableDatabase().update("locais", v, "id=?", new String[]{String.valueOf(id)});
+            return id;
+        }
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT COALESCE(MAX(ordem),0)+1 FROM locais", null)) {
+            v.put("ordem", c.moveToFirst() ? c.getInt(0) : 1);
+        }
+        return getWritableDatabase().insert("locais", null, v);
+    }
+
+    /** O local some das listas, mas o histórico continua mostrando o nome. A tag dele deixa de registrar. */
+    public void apagarLocal(long id) {
+        ContentValues v = new ContentValues();
+        v.put("ativo", 0);
+        getWritableDatabase().update("locais", v, "id=?", new String[]{String.valueOf(id)});
+    }
+
+    public void marcarTagGravada(long id) {
+        ContentValues v = new ContentValues();
+        v.put("tag_gravada", System.currentTimeMillis());
+        getWritableDatabase().update("locais", v, "id=?", new String[]{String.valueOf(id)});
+    }
+
+    public JSONArray bebidas() throws Exception {
+        JSONArray a = new JSONArray();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT codigo, nome, icone, conta_meta, ml, ativo FROM bebidas ORDER BY ordem, nome", null)) {
+            while (c.moveToNext()) {
+                JSONObject o = new JSONObject();
+                o.put("codigo", c.getString(0));
+                o.put("nome", c.getString(1));
+                o.put("icone", c.getString(2));
+                o.put("contaMeta", c.getInt(3) == 1);
+                o.put("ml", c.getInt(4));
+                o.put("ativo", c.getInt(5) == 1);
+                a.put(o);
+            }
+        }
+        return a;
+    }
+
+    public String salvarBebida(JSONObject o) throws Exception {
+        String nome = o.optString("nome", "").trim();
+        int ml = o.optInt("ml", 0);
+        String icone = o.optString("icone", "🍶").trim();
+        if (nome.isEmpty() || nome.length() > 30) throw new IllegalArgumentException("Dê um nome à bebida (até 30 letras).");
+        if (ml < 10 || ml > ML_MAXIMO) throw new IllegalArgumentException("Quantidade deve ficar entre 10 e " + ML_MAXIMO + " ml.");
+        if (icone.isEmpty()) icone = "🍶";
+        String codigo = o.optString("codigo", "").trim();
+        ContentValues v = new ContentValues();
+        v.put("nome", nome);
+        v.put("ml", ml);
+        v.put("icone", icone);
+        v.put("ativo", 1);
+        if (!codigo.isEmpty() && bebidaExiste(codigo)) {
+            // A água pura sempre conta na meta.
+            if (!codigo.equals("agua")) v.put("conta_meta", o.optBoolean("contaMeta", false) ? 1 : 0);
+            getWritableDatabase().update("bebidas", v, "codigo=?", new String[]{codigo});
+            Avisos.dadosMudaram(ctx);
+            return codigo;
+        }
+        codigo = "b" + System.currentTimeMillis();
+        v.put("codigo", codigo);
+        v.put("conta_meta", o.optBoolean("contaMeta", false) ? 1 : 0);
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT COALESCE(MAX(ordem),0)+1 FROM bebidas", null)) {
+            v.put("ordem", c.moveToFirst() ? c.getInt(0) : 1);
+        }
+        getWritableDatabase().insert("bebidas", null, v);
+        return codigo;
+    }
+
+    public void apagarBebida(String codigo) {
+        if ("agua".equals(codigo)) throw new IllegalArgumentException("A água não pode ser apagada.");
+        ContentValues v = new ContentValues();
+        v.put("ativo", 0);
+        getWritableDatabase().update("bebidas", v, "codigo=?", new String[]{codigo});
+    }
+
+    /** Sugestões de "onde/por quê": as que você mais usa primeiro, depois as de fábrica. */
+    public JSONArray motivos() {
+        JSONArray a = new JSONArray();
+        java.util.LinkedHashSet<String> lista = new java.util.LinkedHashSet<>();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT motivo, COUNT(*) n FROM registros WHERE motivo<>'' GROUP BY motivo ORDER BY n DESC, MAX(quando) DESC LIMIT 12", null)) {
+            while (c.moveToNext()) lista.add(c.getString(0));
+        }
+        for (String s : new String[]{"Café da manhã", "Almoço", "Jantar", "Exercício", "Reunião", "Encontro social", "Calor", "Sede"}) lista.add(s);
+        for (String s : lista) a.put(s);
+        return a;
+    }
+
+    // ------------------------------------------------------------------ resumo para a tela
+
+    public JSONObject estado() throws Exception {
+        String h = hoje();
+        guardarMetaDeHoje();
+        JSONObject o = new JSONObject();
+        int meta = metaAtual();
+        o.put("hoje", h);
+        o.put("agora", System.currentTimeMillis());
+        o.put("meta", meta);
+        o.put("agua", aguaDoDia(h));
+        o.put("esperado", esperadoAgora(meta));
+        o.put("sequencia", sequencia());
+        o.put("registros", registros(inicioDoDia(h), fimDoDia(h)));
+        o.put("metaInfo", metaInfo());
+        o.put("ajustes", ajustesJson());
+        o.put("locais", locais());
+        o.put("bebidas", bebidas());
+        o.put("motivos", motivos());
+        return o;
+    }
+
+    /** Dias entre as duas datas (inclusive), com a meta de cada um, e todos os registros do período. */
+    public JSONObject periodo(String ini, String fim) throws Exception {
+        if (dataValida(ini) == null || dataValida(fim) == null || ini.compareTo(fim) > 0) throw new IllegalArgumentException("Período inválido.");
+        JSONArray dias = new JSONArray();
+        String d = ini;
+        int limite = 0;
+        while (d.compareTo(fim) <= 0 && limite++ < 400) {
+            JSONObject x = new JSONObject();
+            x.put("dia", d);
+            x.put("meta", metaDoDia(d));
+            dias.put(x);
+            d = somarDias(d, 1);
+        }
+        JSONObject o = new JSONObject();
+        o.put("dias", dias);
+        o.put("registros", registros(inicioDoDia(ini), fimDoDia(fim)));
+        return o;
+    }
+
+    // ------------------------------------------------------------------ cópia de segurança
+
+    public String exportar() throws Exception {
+        JSONObject o = new JSONObject();
+        o.put("app", "MinhaAgua");
+        o.put("formato", 1);
+        o.put("criado", System.currentTimeMillis());
+        JSONObject aj = new JSONObject();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT chave, valor FROM ajustes", null)) {
+            while (c.moveToNext()) aj.put(c.getString(0), c.getString(1));
+        }
+        o.put("ajustes", aj);
+        o.put("locais", tabela("SELECT id, nome, ml, icone, ativo, tag_gravada, ordem FROM locais",
+            new String[]{"id", "nome", "ml", "icone", "ativo", "tag_gravada", "ordem"}));
+        o.put("bebidas", tabela("SELECT codigo, nome, icone, conta_meta, ml, ativo, ordem FROM bebidas",
+            new String[]{"codigo", "nome", "icone", "conta_meta", "ml", "ativo", "ordem"}));
+        o.put("registros", tabela("SELECT id, quando, ml, bebida, local_id, motivo, origem FROM registros ORDER BY quando",
+            new String[]{"id", "quando", "ml", "bebida", "local_id", "motivo", "origem"}));
+        o.put("metas_dia", tabela("SELECT dia, meta FROM metas_dia", new String[]{"dia", "meta"}));
+        return o.toString();
+    }
+
+    private JSONArray tabela(String sql, String[] colunas) throws Exception {
+        JSONArray a = new JSONArray();
+        try (Cursor c = getReadableDatabase().rawQuery(sql, null)) {
+            while (c.moveToNext()) {
+                JSONObject o = new JSONObject();
+                for (int i = 0; i < colunas.length; i++) {
+                    if (c.isNull(i)) o.put(colunas[i], JSONObject.NULL);
+                    else if (c.getType(i) == Cursor.FIELD_TYPE_INTEGER) o.put(colunas[i], c.getLong(i));
+                    else o.put(colunas[i], c.getString(i));
+                }
+                a.put(o);
+            }
+        }
+        return a;
+    }
+
+    /** Confere o arquivo de cópia e devolve um resumo (quantos registros, de quando até quando). */
+    public static JSONObject resumoCopia(String texto) throws Exception {
+        JSONObject o = new JSONObject(texto);
+        if (!"MinhaAgua".equals(o.optString("app"))) throw new IllegalArgumentException("Este arquivo não é uma cópia do Minha Água.");
+        JSONArray r = o.getJSONArray("registros");
+        o.getJSONArray("locais");
+        o.getJSONArray("bebidas");
+        o.getJSONObject("ajustes");
+        JSONObject s = new JSONObject();
+        s.put("registros", r.length());
+        s.put("criado", o.optLong("criado", 0));
+        if (r.length() > 0) {
+            s.put("de", r.getJSONObject(0).getLong("quando"));
+            s.put("ate", r.getJSONObject(r.length() - 1).getLong("quando"));
+        }
+        return s;
+    }
+
+    /** Troca todos os dados pelos da cópia (tudo ou nada). */
+    public void importar(String texto) throws Exception {
+        resumoCopia(texto);
+        JSONObject o = new JSONObject(texto);
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            for (String t : new String[]{"registros", "locais", "bebidas", "ajustes", "metas_dia"}) db.delete(t, null, null);
+            JSONObject aj = o.getJSONObject("ajustes");
+            java.util.Iterator<String> k = aj.keys();
+            while (k.hasNext()) {
+                String chave = k.next();
+                ContentValues v = new ContentValues();
+                v.put("chave", chave);
+                v.put("valor", aj.getString(chave));
+                db.insert("ajustes", null, v);
+            }
+            inserirTodos(db, "locais", o.getJSONArray("locais"));
+            inserirTodos(db, "bebidas", o.getJSONArray("bebidas"));
+            inserirTodos(db, "registros", o.getJSONArray("registros"));
+            JSONArray metas = o.optJSONArray("metas_dia");
+            if (metas != null) inserirTodos(db, "metas_dia", metas);
+            // A água pura precisa existir sempre.
+            try (Cursor c = db.rawQuery("SELECT 1 FROM bebidas WHERE codigo='agua'", null)) {
+                if (!c.moveToFirst()) throw new IllegalArgumentException("A cópia está incompleta (falta a água).");
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        Avisos.dadosMudaram(ctx);
+    }
+
+    private static void inserirTodos(SQLiteDatabase db, String tabela, JSONArray linhas) throws Exception {
+        for (int i = 0; i < linhas.length(); i++) {
+            JSONObject l = linhas.getJSONObject(i);
+            ContentValues v = new ContentValues();
+            java.util.Iterator<String> k = l.keys();
+            while (k.hasNext()) {
+                String col = k.next();
+                if (!col.matches("[a-z_]+")) continue;
+                Object x = l.get(col);
+                if (x == JSONObject.NULL) v.putNull(col);
+                else if (x instanceof Integer) v.put(col, (Integer) x);
+                else if (x instanceof Long) v.put(col, (Long) x);
+                else if (x instanceof Number) v.put(col, ((Number) x).longValue());
+                else v.put(col, x.toString());
+            }
+            if (db.insert(tabela, null, v) == -1) throw new IllegalArgumentException("A cópia tem uma linha inválida em " + tabela + ".");
+        }
+    }
+}

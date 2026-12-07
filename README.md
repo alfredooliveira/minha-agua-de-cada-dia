@@ -1,0 +1,25 @@
+# 💧 Minha Água De Cada Dia
+
+App Android para estimular e controlar a água que você bebe durante o dia, com **tags NFC** espalhadas pela casa e pelo trabalho.
+
+## O que tem
+- **Tags NFC** (NTAG213/215/216): cada local (geladeira, dispensador, trabalho, garrafa de deslocamento…) tem uma quantidade padrão. Encostou o celular desbloqueado na tag, ele registra na hora, vibra e mostra um aviso com **Desfazer** e **Mudar quantidade** (¼, ½, ¾, inteira ou outro valor). O próprio app grava as tags, em **Tags › Gravar**.
+- **Sem tag**: botões grandes na tela Hoje (+200 / +500 ml), "Outra quantidade", "Outra bebida", o **widget** da tela do celular (+250 / +500 ml) e o botão da notificação de lembrete.
+- **Meta**: calculada pelo peso e pela idade (35 ml/kg de 18 a 54 anos, 30 ml/kg de 55 a 65, 25 ml/kg a partir de 66). Muda sozinha no aniversário em que a faixa muda, com aviso. Dá para usar uma meta manual.
+- **Ritmo e lembretes**: a meta é distribuída entre a hora de acordar e a hora "meta até". O app confere de meia em meia hora; se você estiver pelo menos um copo atrás, ele avisa (no máximo uma vez por hora), só entre acordar e dormir.
+- **Outras bebidas** (café, chá, suco, leite, refrigerante, isotônico, água de coco, água saborizada, cerveja, vinho…): ficam à parte e não contam na meta, exceto a água saborizada. Cada registro sem tag pode ter um **"onde/por quê"**.
+- **Histórico** editável (quantidade, horário, local, motivo, apagar) e **gráficos** de 7 e 30 dias: por dia, por local, por horário, outras bebidas e motivos. Sequência de dias com a meta cumprida.
+- **Cópia de segurança**: em Ajustes › Salvar cópia, o arquivo vai para o Google Drive. Aos domingos, às 20h, o app lembra se faz uma semana sem cópia. Restaurar lê o arquivo de volta.
+- Os dados ficam só no celular.
+
+## Como sai uma versão nova
+Cada envio para `main` faz o GitHub (Actions) compilar o APK e publicar em **Releases** como `v1.N`.
+O app consulta a última versão sozinho e mostra, na tela inicial, **"Versão 1.N disponível › Instalar agora"**. A versão nova instala por cima e os dados continuam.
+
+Primeira instalação: abra no celular
+https://github.com/alfredooliveira/minha-agua-de-cada-dia/releases/latest/download/MinhaAgua.apk
+
+## Estrutura
+- `android/app/src/main/java/br/minhaagua/app/`: `Banco` (dados e regras da meta), `TagActivity` (leitura das tags), `MainActivity` (tela, gravação das tags, cópia, atualização), `Widget`, `Acoes` (botões e conferência de meia em meia hora), `Avisos` (notificações).
+- `android/app/src/main/assets/`: as telas (`index.html`, `app.js`, `estilo.css`).
+- A chave de assinatura não fica no código: o GitHub a lê dos segredos `CHAVE_APK` (arquivo .jks em base64) e `SENHA_CHAVE`. Ela é sempre a mesma, para cada versão instalar por cima da anterior.

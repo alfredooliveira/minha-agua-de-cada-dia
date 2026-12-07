@@ -1,0 +1,52 @@
+plugins {
+    id 'com.android.application'
+}
+
+// O número da versão vem do GitHub (cada compilação soma 1): versão 1.N
+def numeroVersao = (System.getenv('VERSION_CODE') ?: '1') as int
+// A chave e a senha ficam nos segredos do repositório no GitHub (CHAVE_APK e SENHA_CHAVE), nunca no código.
+def senhaChave = System.getenv('SENHA_CHAVE') ?: ''
+
+android {
+    namespace 'br.minhaagua.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'br.minhaagua.app'
+        minSdk 24
+        targetSdk 34
+        versionCode numeroVersao
+        versionName "1.${numeroVersao}"
+    }
+
+    // Assinatura fixa: a mesma chave em todas as versões, para cada APK novo
+    // instalar por cima do anterior sem apagar os dados.
+    signingConfigs {
+        minhaagua {
+            storeFile file('../assinatura/minhaagua.jks')
+            storePassword senhaChave
+            keyAlias 'minhaagua'
+            keyPassword senhaChave
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.minhaagua
+        }
+        debug {
+            signingConfig signingConfigs.minhaagua
+        }
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

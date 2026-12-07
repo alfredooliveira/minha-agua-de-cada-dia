@@ -32,21 +32,27 @@ jobs:
           CHAVE_APK: ${{ secrets.CHAVE_APK }}
           SENHA_CHAVE: ${{ secrets.SENHA_CHAVE }}
         run: |
-          if [ -z "$CHAVE_APK" ] || [ -z "$SENHA_CHAVE" ]; then
-            echo "::error::Faltam os segredos CHAVE_APK e SENHA_CHAVE em Settings > Secrets and variables > Actions."
-            exit 1
-          fi
           mkdir -p android/assinatura
-          echo "$CHAVE_APK" | base64 -d > android/assinatura/minhaagua.jks
+          if [ -z "$CHAVE_APK" ] || [ -z "$SENHA_CHAVE" ]; then
+            # Sem os segredos: compila só para conferir o código, com uma chave descartável, e não publica.
+            echo "::warning::Faltam os segredos CHAVE_APK e SENHA_CHAVE (Settings > Secrets and variables > Actions). Compilando só para teste."
+            echo "SEM_CHAVE=1" >> "$GITHUB_ENV"
+            echo "SENHA_TESTE=teste-descartavel" >> "$GITHUB_ENV"
+            keytool -genkeypair -keystore android/assinatura/minhaagua.jks -storetype PKCS12 -alias minhaagua -keyalg RSA -keysize 2048 \
+              -validity 2 -storepass teste-descartavel -keypass teste-descartavel -dname "CN=Teste"
+          else
+            echo "$CHAVE_APK" | base64 -d > android/assinatura/minhaagua.jks
+          fi
           test -s android/assinatura/minhaagua.jks
 
       - name: Compilar
         working-directory: android
         env:
           VERSION_CODE: ${{ github.run_number }}
-          SENHA_CHAVE: ${{ secrets.SENHA_CHAVE }}
+          SENHA_SEGREDO: ${{ secrets.SENHA_CHAVE }}
         run: |
           set -o pipefail
+          export SENHA_CHAVE="${SENHA_SEGREDO:-$SENHA_TESTE}"
           gradle --no-daemon assembleRelease 2>&1 | tee ../compilacao.log
 
       - name: Mostrar os erros da compilação
@@ -55,6 +61,12 @@ jobs:
           grep -E "error:|\.java:[0-9]+:|AAPT|What went wrong|Execution failed|> " compilacao.log | head -40 | while IFS= read -r linha; do
             echo "::error::$linha"
           done
+
+      - name: Sem os segredos, não publica
+        if: env.SEM_CHAVE == '1'
+        run: |
+          echo "::error::O código compilou, mas a versão não foi publicada: faltam os segredos CHAVE_APK e SENHA_CHAVE."
+          exit 1
 
       - name: Publicar na página de Releases (o app pega a versão nova daqui)
         env:

@@ -218,6 +218,10 @@ input[type=time], input[type=date] { min-width: 0; padding-left: 8px; padding-ri
 }
 .chip.sel { background: var(--azul); color: #fff; border-color: var(--azul); }
 .chip.emoji { font-size: 22px; padding: 4px 9px; }
+.chip.mini { padding: 5px 10px; font-size: 13px; border-radius: 14px; }
+.chip.emoji.mini { font-size: 18px; padding: 2px 7px; }
+.chip.novo { border-style: dashed; color: var(--azul); font-weight: 600; }
+.caixa { background: var(--fundo); border: 1px solid var(--linha); border-radius: 14px; padding: 10px; margin-top: 8px; }
 
 /* ---------------------------------------------------------------- janela (por baixo) */
 #fundo-janela { position: fixed; inset: 0; background: rgba(16, 42, 67, .45); z-index: 20; }

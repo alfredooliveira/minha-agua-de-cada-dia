@@ -217,7 +217,6 @@ function janelaRegistro(reg, opcoes) {
   }
 
   var bebidas = E.bebidas.filter(function (b) { return b.ativo || b.codigo === r.bebida; });
-  var locais = E.locais.filter(function (l) { return l.ativo || l.id === r.local; });
   var sugestoes = [100, 150, 200, 250, 300, 350, 500, 750, 1000];
 
   var html = '<h2>' + (novo ? (r.bebida === 'agua' && !opcoes.outraBebida ? 'Registrar água' : 'Registrar bebida') : 'Editar registro') + '</h2>';
@@ -235,16 +234,21 @@ function janelaRegistro(reg, opcoes) {
   html += '<div class="duas"><div><label class="campo">Dia</label><input type="date" id="dia" max="' + diaDe(agora) + '" value="' + diaDe(r.quando) + '"></div>' +
     '<div><label class="campo">Hora</label><input type="time" id="hora" value="' + hora(r.quando) + '"></div></div>';
 
-  html += '<label class="campo">Local</label><select id="local"><option value="0">Sem local</option>';
-  locais.forEach(function (l) {
-    html += '<option value="' + l.id + '"' + (l.id === r.local ? ' selected' : '') + '>' + esc(l.icone + ' ' + l.nome) + (l.ativo ? '' : ' (apagado)') + '</option>';
-  });
-  html += '</select>';
+  html += '<label class="campo">Local</label><div class="chips" id="locais"></div>' +
+    '<div id="novo-local" class="caixa oculto">' +
+    '<input type="text" id="nl-nome" maxlength="40" placeholder="Nome do local (ex.: Academia)">' +
+    '<div class="chips" id="nl-icones" style="margin-top:8px"></div>' +
+    '<div class="duas" style="margin-top:8px"><input type="number" id="nl-ml" inputmode="numeric" min="10" max="5000" placeholder="Quantidade padrão (ml)">' +
+    '<button class="btn principal" id="nl-criar">Criar local</button></div>' +
+    '<div class="pequeno" style="margin-top:6px">Depois, se quiser, grave uma tag para ele na aba Tags.</div></div>';
 
-  html += '<label class="campo">Onde / por quê (opcional)</label><input type="text" id="motivo" maxlength="60" placeholder="Ex.: almoço, academia…" value="' + esc(r.motivo) + '">';
-  html += '<div class="chips" style="margin-top:8px" id="motivos">';
-  (E.motivos || []).forEach(function (m) { html += '<button class="chip" data-m="' + esc(m) + '">' + esc(m) + '</button>'; });
-  html += '</div>';
+  html += '<label class="campo">Onde / por quê (opcional)</label><div class="chips" id="motivos">';
+  var listaMotivos = (E.motivos || []).slice();
+  if (r.motivo && listaMotivos.indexOf(r.motivo) < 0) listaMotivos.unshift(r.motivo);
+  listaMotivos.forEach(function (m) {
+    html += '<button class="chip mini' + (m === r.motivo ? ' sel' : '') + '" data-m="' + esc(m) + '">' + esc(m) + '</button>';
+  });
+  html += '</div><input type="text" id="motivo" maxlength="60" style="margin-top:8px" placeholder="Ou escreva outro motivo…" value="' + esc(listaMotivos.indexOf(r.motivo) >= 0 && r.motivo ? '' : r.motivo) + '">';
 
   html += '<div class="linha-btn">' + (novo ? '<button class="btn" id="cancelar">Cancelar</button>' : '<button class="btn perigo" id="apagar">Apagar</button>') +
     '<button class="btn principal" id="salvar">Salvar</button></div>';
@@ -269,10 +273,71 @@ function janelaRegistro(reg, opcoes) {
   Array.prototype.forEach.call(j.querySelectorAll('[data-ml]'), function (c) {
     c.onclick = function () { campoMl.value = c.getAttribute('data-ml'); };
   });
-  Array.prototype.forEach.call(j.querySelectorAll('[data-m]'), function (c) {
-    c.onclick = function () { j.querySelector('#motivo').value = c.getAttribute('data-m'); };
+  // ---- local: botões pequenos, com "+ Novo local" que cria ali mesmo
+  var localSel = r.local;
+  function desenharLocais() {
+    var lista = E.locais.filter(function (l) { return l.ativo || l.id === localSel; });
+    var h = '<button class="chip mini' + (localSel ? '' : ' sel') + '" data-l="0">Sem local</button>';
+    lista.forEach(function (l) {
+      h += '<button class="chip mini' + (l.id === localSel ? ' sel' : '') + '" data-l="' + l.id + '">' + esc(l.icone + ' ' + l.nome) + (l.ativo ? '' : ' (apagado)') + '</button>';
+    });
+    h += '<button class="chip mini novo" id="abrir-novo-local">＋ Novo local</button>';
+    var caixa = j.querySelector('#locais');
+    caixa.innerHTML = h;
+    Array.prototype.forEach.call(caixa.querySelectorAll('[data-l]'), function (c) {
+      c.onclick = function () { localSel = +c.getAttribute('data-l'); desenharLocais(); };
+    });
+    caixa.querySelector('#abrir-novo-local').onclick = function () {
+      var nl = j.querySelector('#novo-local');
+      nl.classList.toggle('oculto');
+      if (!nl.classList.contains('oculto')) {
+        j.querySelector('#nl-ml').value = parseInt(campoMl.value, 10) || 250;
+        j.querySelector('#nl-nome').focus();
+      }
+    };
+  }
+  desenharLocais();
+  var iconeNovo = '💧';
+  j.querySelector('#nl-icones').innerHTML = ICONES_LOCAL.map(function (ic) {
+    return '<button class="chip emoji mini' + (ic === iconeNovo ? ' sel' : '') + '" data-nic="' + esc(ic) + '">' + esc(ic) + '</button>';
+  }).join('');
+  Array.prototype.forEach.call(j.querySelectorAll('[data-nic]'), function (c) {
+    c.onclick = function () {
+      iconeNovo = c.getAttribute('data-nic');
+      Array.prototype.forEach.call(j.querySelectorAll('[data-nic]'), function (x) { x.classList.toggle('sel', x === c); });
+    };
   });
-  if (opcoes.focarMotivo) setTimeout(function () { j.querySelector('#motivo').focus(); }, 200);
+  j.querySelector('#nl-criar').onclick = function () {
+    var dados = { nome: j.querySelector('#nl-nome').value.trim(), ml: parseInt(j.querySelector('#nl-ml').value, 10) || 0, icone: iconeNovo };
+    if (!dados.nome) { aviso('Dê um nome ao local.'); return; }
+    if (!(dados.ml >= 10 && dados.ml <= 5000)) { aviso('Quantidade deve ficar entre 10 e 5000 ml.'); return; }
+    var res = chamar('salvarLocal', JSON.stringify(dados));
+    if (!res || res.erro) return;
+    carregar();
+    localSel = res.id;
+    j.querySelector('#novo-local').classList.add('oculto');
+    j.querySelector('#nl-nome').value = '';
+    desenharLocais();
+    vibrar(25);
+    aviso('Local “' + dados.nome + '” criado.');
+  };
+
+  // ---- motivo: botões pequenos (um toque marca, outro desmarca) ou texto livre
+  var campoMotivo = j.querySelector('#motivo');
+  var motivoSel = campoMotivo.value ? '' : r.motivo;
+  function marcarMotivos() {
+    Array.prototype.forEach.call(j.querySelectorAll('[data-m]'), function (x) { x.classList.toggle('sel', x.getAttribute('data-m') === motivoSel); });
+  }
+  Array.prototype.forEach.call(j.querySelectorAll('[data-m]'), function (c) {
+    c.onclick = function () {
+      var m = c.getAttribute('data-m');
+      motivoSel = motivoSel === m ? '' : m;
+      if (motivoSel) campoMotivo.value = '';
+      marcarMotivos();
+    };
+  });
+  campoMotivo.oninput = function () { if (campoMotivo.value.trim()) { motivoSel = ''; marcarMotivos(); } };
+  if (opcoes.focarMotivo) setTimeout(function () { var m = j.querySelector('#motivos'); if (m) m.scrollIntoView({ block: 'center' }); }, 200);
 
   var cancelar = j.querySelector('#cancelar');
   if (cancelar) cancelar.onclick = fecharJanela;
@@ -297,8 +362,8 @@ function janelaRegistro(reg, opcoes) {
       ml: ml,
       bebida: r.bebida,
       quando: quando,
-      local: parseInt(j.querySelector('#local').value, 10) || 0,
-      motivo: j.querySelector('#motivo').value.trim()
+      local: localSel || 0,
+      motivo: campoMotivo.value.trim() || motivoSel || ''
     };
     var antes = E.agua;
     var res;

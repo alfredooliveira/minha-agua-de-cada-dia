@@ -35,7 +35,7 @@ public final class Banco extends SQLiteOpenHelper {
     }
 
     private Banco(Context c) {
-        super(c, "minhaagua.db", null, 1);
+        super(c, "minhaagua.db", null, 2);
         ctx = c;
     }
 
@@ -44,7 +44,8 @@ public final class Banco extends SQLiteOpenHelper {
     @Override
     public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE registros (id INTEGER PRIMARY KEY AUTOINCREMENT, quando INTEGER NOT NULL, ml INTEGER NOT NULL, "
-            + "bebida TEXT NOT NULL DEFAULT 'agua', local_id INTEGER, motivo TEXT NOT NULL DEFAULT '', origem TEXT NOT NULL DEFAULT 'app')");
+            + "bebida TEXT NOT NULL DEFAULT 'agua', local_id INTEGER, motivo TEXT NOT NULL DEFAULT '', origem TEXT NOT NULL DEFAULT 'app', "
+            + "prova TEXT NOT NULL DEFAULT '', prova_tipo TEXT NOT NULL DEFAULT '', prova_origem TEXT NOT NULL DEFAULT '')");
         db.execSQL("CREATE INDEX registros_quando ON registros(quando)");
         db.execSQL("CREATE TABLE locais (id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL, ml INTEGER NOT NULL, "
             + "icone TEXT NOT NULL DEFAULT '💧', ativo INTEGER NOT NULL DEFAULT 1, tag_gravada INTEGER NOT NULL DEFAULT 0, ordem INTEGER NOT NULL DEFAULT 0)");
@@ -96,7 +97,14 @@ public final class Banco extends SQLiteOpenHelper {
     }
 
     @Override
-    public void onUpgrade(SQLiteDatabase db, int antiga, int nova) { }
+    public void onUpgrade(SQLiteDatabase db, int antiga, int nova) {
+        // Versão 2: foto ou vídeo como prova do registro.
+        if (antiga < 2) {
+            db.execSQL("ALTER TABLE registros ADD COLUMN prova TEXT NOT NULL DEFAULT ''");
+            db.execSQL("ALTER TABLE registros ADD COLUMN prova_tipo TEXT NOT NULL DEFAULT ''");
+            db.execSQL("ALTER TABLE registros ADD COLUMN prova_origem TEXT NOT NULL DEFAULT ''");
+        }
+    }
 
     // ------------------------------------------------------------------ ajustes
 
@@ -438,8 +446,48 @@ public final class Banco extends SQLiteOpenHelper {
     }
 
     public void apagar(long id) {
+        String prova = provaDe(id);
         getWritableDatabase().delete("registros", "id=?", new String[]{String.valueOf(id)});
+        if (!prova.isEmpty()) Provas.apagarArquivo(ctx, prova);
         Avisos.dadosMudaram(ctx);
+    }
+
+    // ------------------------------------------------------------------ provas (foto ou vídeo)
+
+    public String provaDe(long id) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT prova FROM registros WHERE id=?", new String[]{String.valueOf(id)})) {
+            return c.moveToFirst() && !c.isNull(0) ? c.getString(0) : "";
+        }
+    }
+
+    /**
+     * Liga (ou, com nome vazio, desliga) a prova de um registro. O arquivo anterior, se houver, é apagado.
+     * tipo: "foto" ou "video"; origem: "camera" ou "galeria".
+     */
+    public void definirProva(long id, String nome, String tipo, String origem) {
+        nome = nome == null ? "" : nome.trim();
+        if (!nome.isEmpty()) {
+            if (!Provas.nomeValido(nome) || !Provas.arquivo(ctx, nome).isFile()) throw new IllegalArgumentException("Arquivo da prova não encontrado.");
+            if (!"foto".equals(tipo) && !"video".equals(tipo)) throw new IllegalArgumentException("Tipo de prova inválido.");
+            if (!"camera".equals(origem) && !"galeria".equals(origem)) throw new IllegalArgumentException("Origem da prova inválida.");
+        }
+        String antiga = provaDe(id);
+        ContentValues v = new ContentValues();
+        v.put("prova", nome);
+        v.put("prova_tipo", nome.isEmpty() ? "" : tipo);
+        v.put("prova_origem", nome.isEmpty() ? "" : origem);
+        if (getWritableDatabase().update("registros", v, "id=?", new String[]{String.valueOf(id)}) == 0)
+            throw new IllegalArgumentException("Registro não encontrado.");
+        if (!antiga.isEmpty() && !antiga.equals(nome)) Provas.apagarArquivo(ctx, antiga);
+    }
+
+    /** Nomes de todos os arquivos de prova em uso. */
+    public java.util.Set<String> provasEmUso() {
+        java.util.Set<String> s = new java.util.HashSet<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT prova FROM registros WHERE prova<>''", null)) {
+            while (c.moveToNext()) s.add(c.getString(0));
+        }
+        return s;
     }
 
     /** Id de um registro feito por essa tag há menos de 'ms' milissegundos (para não registrar duas vezes); -1 se não houver. */
@@ -463,7 +511,7 @@ public final class Banco extends SQLiteOpenHelper {
     private JSONArray consultarRegistros(String onde, String[] args) throws Exception {
         JSONArray a = new JSONArray();
         try (Cursor c = getReadableDatabase().rawQuery(
-                "SELECT r.id, r.quando, r.ml, r.bebida, r.local_id, r.motivo, r.origem, COALESCE(b.conta_meta,0) "
+                "SELECT r.id, r.quando, r.ml, r.bebida, r.local_id, r.motivo, r.origem, COALESCE(b.conta_meta,0), r.prova, r.prova_tipo, r.prova_origem "
                     + "FROM registros r LEFT JOIN bebidas b ON b.codigo=r.bebida WHERE " + onde + " ORDER BY r.quando",
                 args)) {
             while (c.moveToNext()) {
@@ -476,6 +524,9 @@ public final class Banco extends SQLiteOpenHelper {
                 o.put("motivo", c.getString(5));
                 o.put("origem", c.getString(6));
                 o.put("contaMeta", c.getInt(7) == 1);
+                o.put("prova", c.getString(8));
+                o.put("provaTipo", c.getString(9));
+                o.put("provaOrigem", c.getString(10));
                 a.put(o);
             }
         }
@@ -699,8 +750,8 @@ public final class Banco extends SQLiteOpenHelper {
             new String[]{"id", "nome", "ml", "icone", "ativo", "tag_gravada", "ordem"}));
         o.put("bebidas", tabela("SELECT codigo, nome, icone, conta_meta, ml, ativo, ordem FROM bebidas",
             new String[]{"codigo", "nome", "icone", "conta_meta", "ml", "ativo", "ordem"}));
-        o.put("registros", tabela("SELECT id, quando, ml, bebida, local_id, motivo, origem FROM registros ORDER BY quando",
-            new String[]{"id", "quando", "ml", "bebida", "local_id", "motivo", "origem"}));
+        o.put("registros", tabela("SELECT id, quando, ml, bebida, local_id, motivo, origem, prova, prova_tipo, prova_origem FROM registros ORDER BY quando",
+            new String[]{"id", "quando", "ml", "bebida", "local_id", "motivo", "origem", "prova", "prova_tipo", "prova_origem"}));
         o.put("metas_dia", tabela("SELECT dia, meta FROM metas_dia", new String[]{"dia", "meta"}));
         return o.toString();
     }

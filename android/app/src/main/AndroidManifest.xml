@@ -20,9 +20,16 @@
     <!-- Para mandar a cópia de segurança direto para o Google Drive. -->
     <queries>
         <package android:name="com.google.android.apps.docs" />
+        <!-- Câmera e galeria para anexar a foto ou o vídeo de prova. -->
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.VIDEO_CAPTURE" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.SEND" />
-            <data android:mimeType="application/json" />
+            <data android:mimeType="application/zip" />
         </intent>
     </queries>
 

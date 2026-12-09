@@ -25,6 +25,7 @@ import android.nfc.tech.NdefFormatable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
@@ -36,7 +37,9 @@ import android.webkit.WebViewClient;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.FileInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -46,6 +49,10 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.zip.Deflater;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
 
 /**
  * App "Minha Água De Cada Dia". A interface fica em assets/index.html; os dados ficam
@@ -55,16 +62,24 @@ import java.util.concurrent.Executors;
 public class MainActivity extends Activity {
 
     private static final int PEDIDO_ABRIR_COPIA = 2;
+    private static final int PEDIDO_FOTO = 3;
+    private static final int PEDIDO_VIDEO = 4;
+    private static final int PEDIDO_GALERIA = 5;
+    /** Extra para abrir a janela de um registro (vindo do aviso da tag). */
+    static final String EXTRA_REGISTRO = "registro";
     private static final int PEDIDO_NOTIFICACOES = 10;
 
     private WebView web;
     private volatile long gravandoLocal = -1;
-    private volatile String copiaPendente;
+    private volatile String copiaPendente;     // caminho do arquivo escolhido para restaurar
+    private volatile boolean copiaZip;
+    private volatile String capturaTmp;        // arquivo onde a câmera está gravando
     private final ExecutorService rede = Executors.newSingleThreadExecutor();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (savedInstanceState != null) capturaTmp = savedInstanceState.getString("capturaTmp");
         escutarInstalacao();
         getWindow().setStatusBarColor(Color.parseColor("#0B6FB8"));
         Avisos.criarCanais(this);
@@ -95,6 +110,13 @@ public class MainActivity extends Activity {
         web.loadUrl("file:///android_asset/index.html");
 
         pedirNotificacoesNaPrimeiraVez();
+        rede.execute(() -> Provas.limpar(getApplicationContext()));
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle b) {
+        super.onSaveInstanceState(b);
+        if (capturaTmp != null) b.putString("capturaTmp", capturaTmp);
     }
 
     @Override
@@ -105,7 +127,14 @@ public class MainActivity extends Activity {
     }
 
     private void abrirTelaPedida(Intent i) {
-        String tela = i == null ? null : i.getStringExtra(Avisos.EXTRA_ABRIR);
+        if (i == null) return;
+        long registro = i.getLongExtra(EXTRA_REGISTRO, 0);
+        if (registro > 0) {
+            i.removeExtra(EXTRA_REGISTRO);
+            chamarJs("__abrirRegistro", registro);
+            return;
+        }
+        String tela = i.getStringExtra(Avisos.EXTRA_ABRIR);
         if (tela == null) return;
         i.removeExtra(Avisos.EXTRA_ABRIR);
         chamarJs("__abrir", tela);
@@ -314,23 +343,45 @@ public class MainActivity extends Activity {
 
     // ---------------------------------------------- cópia de segurança
 
+    /** Cópia em .zip: dados.json + pasta provas/ com as fotos e os vídeos. */
     private void salvarCopiaNoDrive() throws Exception {
-        String json = Banco.de(this).exportar();
+        Banco b = Banco.de(this);
+        String json = b.exportar();
         File pasta = new File(getCacheDir(), ArquivoProvider.PASTA);
         if (!pasta.isDirectory() && !pasta.mkdirs()) throw new Exception("Não consegui preparar o arquivo.");
         File[] antigos = pasta.listFiles();
         if (antigos != null) for (File f : antigos) f.delete();
-        String nome = "MinhaAgua-copia-" + Banco.hoje() + ".json";
+        String nome = "MinhaAgua-copia-" + Banco.hoje() + ".zip";
         File arq = new File(pasta, nome);
-        try (FileOutputStream o = new FileOutputStream(arq)) { o.write(json.getBytes(StandardCharsets.UTF_8)); }
+        try (ZipOutputStream z = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(arq)))) {
+            z.setLevel(Deflater.BEST_SPEED);
+            z.putNextEntry(new ZipEntry("dados.json"));
+            z.write(json.getBytes(StandardCharsets.UTF_8));
+            z.closeEntry();
+            byte[] buf = new byte[65536];
+            for (String p : b.provasEmUso()) {
+                File f;
+                try { f = Provas.arquivo(this, p); } catch (Exception e) { continue; }
+                if (!f.isFile()) continue;
+                z.putNextEntry(new ZipEntry(Provas.PASTA + "/" + p));
+                try (InputStream in = new FileInputStream(f)) {
+                    int n;
+                    while ((n = in.read(buf)) > 0) z.write(buf, 0, n);
+                }
+                z.closeEntry();
+            }
+        } catch (Exception e) {
+            arq.delete();
+            throw new Exception("Não consegui montar a cópia (" + e.getMessage() + "). Veja se há espaço livre no celular.");
+        }
         // Uma cópia extra fica guardada dentro do app também.
         try (FileOutputStream o = new FileOutputStream(new File(getFilesDir(), "ultima-copia.json"))) {
             o.write(json.getBytes(StandardCharsets.UTF_8));
         }
 
-        Uri uri = new Uri.Builder().scheme("content").authority(ArquivoProvider.AUTORIDADE).appendPath(nome).build();
+        Uri uri = ArquivoProvider.uri(ArquivoProvider.PASTA, nome);
         Intent s = new Intent(Intent.ACTION_SEND)
-            .setType("application/json")
+            .setType("application/zip")
             .putExtra(Intent.EXTRA_STREAM, uri)
             .putExtra(Intent.EXTRA_TITLE, nome)
             .putExtra(Intent.EXTRA_SUBJECT, nome)
@@ -350,18 +401,216 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int pedido, int resultado, Intent dados) {
         super.onActivityResult(pedido, resultado, dados);
+        if (pedido == PEDIDO_FOTO || pedido == PEDIDO_VIDEO) { capturaPronta(pedido == PEDIDO_VIDEO, resultado, dados); return; }
+        if (pedido == PEDIDO_GALERIA) { galeriaPronta(resultado, dados); return; }
         if (pedido != PEDIDO_ABRIR_COPIA || resultado != RESULT_OK || dados == null || dados.getData() == null) return;
         Uri uri = dados.getData();
         rede.execute(() -> {
             try (InputStream in = getContentResolver().openInputStream(uri)) {
                 if (in == null) throw new Exception("Não consegui abrir o arquivo.");
-                String texto = new String(lerTudo(in), StandardCharsets.UTF_8);
+                File arq = new File(getCacheDir(), "restaurar.bin");
+                Provas.copiar(in, arq, Long.MAX_VALUE);
+                boolean zip = ehZip(arq);
+                String texto = zip ? lerDadosDoZip(arq) : new String(lerArquivo(arq), StandardCharsets.UTF_8);
                 JSONObject resumo = Banco.resumoCopia(texto);
-                copiaPendente = texto;
+                resumo.put("provas", zip ? contarProvasDoZip(arq) : 0);
+                copiaZip = zip;
+                copiaPendente = arq.getAbsolutePath();
                 chamarJs("__copiaAberta", resumo.toString(), null);
             } catch (Exception e) {
                 copiaPendente = null;
                 chamarJs("__copiaAberta", null, e.getMessage() == null ? "Não consegui ler o arquivo." : e.getMessage());
+            }
+        });
+    }
+
+    private static boolean ehZip(File f) throws Exception {
+        try (InputStream in = new FileInputStream(f)) {
+            return in.read() == 'P' && in.read() == 'K';
+        }
+    }
+
+    private static byte[] lerArquivo(File f) throws Exception {
+        try (InputStream in = new FileInputStream(f)) { return lerTudo(in); }
+    }
+
+    private static String lerDadosDoZip(File f) throws Exception {
+        try (ZipFile z = new ZipFile(f)) {
+            ZipEntry e = z.getEntry("dados.json");
+            if (e == null) throw new Exception("Este arquivo não é uma cópia do Minha Água.");
+            try (InputStream in = z.getInputStream(e)) { return new String(lerTudo(in), StandardCharsets.UTF_8); }
+        }
+    }
+
+    private static int contarProvasDoZip(File f) throws Exception {
+        int n = 0;
+        try (ZipFile z = new ZipFile(f)) {
+            java.util.Enumeration<? extends ZipEntry> es = z.entries();
+            while (es.hasMoreElements()) if (es.nextElement().getName().startsWith(Provas.PASTA + "/")) n++;
+        }
+        return n;
+    }
+
+    private static void apagarPasta(File d) {
+        File[] fs = d.listFiles();
+        if (fs != null) for (File f : fs) f.delete();
+        d.delete();
+    }
+
+    /** Troca os dados (e, se a cópia for .zip, as fotos e vídeos) pelos da cópia escolhida. */
+    private void restaurar(File arq, boolean zip) throws Exception {
+        String texto = zip ? lerDadosDoZip(arq) : new String(lerArquivo(arq), StandardCharsets.UTF_8);
+        Banco.resumoCopia(texto);
+        Banco b = Banco.de(this);
+        // Antes de trocar, guarda os dados atuais dentro do app, por segurança.
+        try (FileOutputStream o = new FileOutputStream(new File(getFilesDir(), "antes-de-restaurar.json"))) {
+            o.write(b.exportar().getBytes(StandardCharsets.UTF_8));
+        }
+        File novas = new File(getFilesDir(), "provas-novas");
+        apagarPasta(novas);
+        if (zip) {
+            if (!novas.mkdirs()) throw new Exception("Não consegui preparar a pasta das fotos.");
+            try (ZipFile z = new ZipFile(arq)) {
+                java.util.Enumeration<? extends ZipEntry> es = z.entries();
+                while (es.hasMoreElements()) {
+                    ZipEntry e = es.nextElement();
+                    String n = e.getName();
+                    if (e.isDirectory() || !n.startsWith(Provas.PASTA + "/")) continue;
+                    String nome = n.substring(Provas.PASTA.length() + 1);
+                    if (!Provas.nomeValido(nome) || nome.startsWith("tmp-")) continue;
+                    try (InputStream in = z.getInputStream(e)) { Provas.copiar(in, new File(novas, nome), Long.MAX_VALUE); }
+                }
+            } catch (Exception e) {
+                apagarPasta(novas);
+                throw new Exception("Não consegui extrair as fotos e vídeos da cópia (" + e.getMessage() + ").");
+            }
+        }
+        try {
+            b.importar(texto);
+        } catch (Exception e) {
+            apagarPasta(novas);
+            throw e;
+        }
+        if (zip) {
+            File atual = new File(getFilesDir(), Provas.PASTA);
+            File antes = new File(getFilesDir(), "provas-antes-de-restaurar");
+            apagarPasta(antes);
+            if (atual.isDirectory() && !atual.renameTo(antes)) apagarPasta(atual);
+            if (!novas.renameTo(atual)) throw new Exception("Os dados foram restaurados, mas não consegui colocar as fotos no lugar.");
+        }
+        Provas.esquecerAusentes(this);
+        Avisos.dadosMudaram(this);
+    }
+
+    // ---------------------------------------------- prova: câmera e galeria
+
+    private void abrirCamera(boolean video) {
+        File tmp = Provas.novoTemporario(this, video ? "video" : "foto");
+        capturaTmp = tmp.getAbsolutePath();
+        Uri u = ArquivoProvider.uri(Provas.PASTA, tmp.getName());
+        Intent i = new Intent(video ? MediaStore.ACTION_VIDEO_CAPTURE : MediaStore.ACTION_IMAGE_CAPTURE);
+        i.putExtra(MediaStore.EXTRA_OUTPUT, u);
+        if (video) {
+            i.putExtra(MediaStore.EXTRA_DURATION_LIMIT, Provas.VIDEO_SEGUNDOS);
+            i.putExtra(MediaStore.EXTRA_VIDEO_QUALITY, 1);
+        }
+        i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        i.setClipData(ClipData.newRawUri("", u));
+        try {
+            startActivityForResult(i, video ? PEDIDO_VIDEO : PEDIDO_FOTO);
+        } catch (Exception e) {
+            capturaTmp = null;
+            chamarJs("__provaPronta", null, "Não encontrei o app da câmera.");
+        }
+    }
+
+    private void capturaPronta(boolean video, int resultado, Intent dados) {
+        String caminho = capturaTmp;
+        capturaTmp = null;
+        if (caminho == null) { chamarJs("__provaPronta", null, "Não encontrei o arquivo da câmera. Tente de novo."); return; }
+        File tmp = new File(caminho);
+        if (resultado != RESULT_OK) {
+            tmp.delete();
+            chamarJs("__provaPronta", null, null);
+            return;
+        }
+        final Uri devolvida = dados == null ? null : dados.getData();
+        rede.execute(() -> {
+            try {
+                String nome;
+                if (video) {
+                    // Alguns apps de câmera ignoram o arquivo pedido e devolvem o vídeo em outro lugar.
+                    if ((!tmp.isFile() || tmp.length() == 0) && devolvida != null) {
+                        try (InputStream in = getContentResolver().openInputStream(devolvida)) {
+                            if (in != null) Provas.copiar(in, tmp, Provas.VIDEO_MAXIMO);
+                        }
+                    }
+                    if (!tmp.isFile() || tmp.length() == 0) throw new Exception("A câmera não devolveu o vídeo.");
+                    if (tmp.length() > Provas.VIDEO_MAXIMO) {
+                        tmp.delete();
+                        throw new Exception("O vídeo ficou grande demais. Grave um mais curto.");
+                    }
+                    nome = Provas.novoNome("video", "mp4");
+                    if (!tmp.renameTo(Provas.arquivo(this, nome))) throw new Exception("Não consegui guardar o vídeo.");
+                } else {
+                    if (!tmp.isFile() || tmp.length() == 0) throw new Exception("A câmera não devolveu a foto.");
+                    nome = Provas.guardarFoto(this, tmp);
+                    tmp.delete();
+                }
+                JSONObject o = new JSONObject();
+                o.put("nome", nome);
+                o.put("tipo", video ? "video" : "foto");
+                o.put("origem", "camera");
+                chamarJs("__provaPronta", o.toString(), null);
+            } catch (Exception e) {
+                tmp.delete();
+                chamarJs("__provaPronta", null, e.getMessage() == null ? "Não consegui guardar a prova." : e.getMessage());
+            }
+        });
+    }
+
+    private void abrirGaleria() {
+        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"});
+        try {
+            startActivityForResult(i, PEDIDO_GALERIA);
+        } catch (Exception e) {
+            chamarJs("__provaPronta", null, "Não encontrei a galeria.");
+        }
+    }
+
+    private void galeriaPronta(int resultado, Intent dados) {
+        if (resultado != RESULT_OK || dados == null || dados.getData() == null) { chamarJs("__provaPronta", null, null); return; }
+        Uri u = dados.getData();
+        rede.execute(() -> {
+            File tmp = null;
+            try {
+                String mime = getContentResolver().getType(u);
+                boolean video = mime != null && mime.startsWith("video/");
+                if (mime != null && !video && !mime.startsWith("image/")) throw new Exception("Escolha uma foto ou um vídeo.");
+                String nome;
+                try (InputStream in = getContentResolver().openInputStream(u)) {
+                    if (in == null) throw new Exception("Não consegui abrir o arquivo.");
+                    if (video) {
+                        nome = Provas.novoNome("video", Provas.extensaoVideo(mime));
+                        Provas.copiar(in, Provas.arquivo(this, nome), Provas.VIDEO_MAXIMO);
+                    } else {
+                        tmp = Provas.novoTemporario(this, "foto");
+                        Provas.copiar(in, tmp, 60L * 1024 * 1024);
+                        nome = Provas.guardarFoto(this, tmp);
+                    }
+                }
+                JSONObject o = new JSONObject();
+                o.put("nome", nome);
+                o.put("tipo", video ? "video" : "foto");
+                o.put("origem", "galeria");
+                chamarJs("__provaPronta", o.toString(), null);
+            } catch (Exception e) {
+                chamarJs("__provaPronta", null, e.getMessage() == null ? "Não consegui usar este arquivo." : e.getMessage());
+            } finally {
+                if (tmp != null) tmp.delete();
             }
         });
     }
@@ -381,6 +630,10 @@ public class MainActivity extends Activity {
                 sis.put("notificacoes", notificacoesLigadas());
                 sis.put("bateria", bateriaLiberada());
                 sis.put("versao", versao());
+                long[] uso = Provas.uso(MainActivity.this);
+                sis.put("pastaProvas", Provas.pasta(MainActivity.this).getAbsolutePath());
+                sis.put("provas", uso[0]);
+                sis.put("provasBytes", uso[1]);
                 o.put("sistema", sis);
                 return o.toString();
             } catch (Exception e) {
@@ -402,8 +655,13 @@ public class MainActivity extends Activity {
                 long agora = System.currentTimeMillis();
                 if (quando <= 0) quando = agora;
                 if (quando > agora + 60000) throw new IllegalArgumentException("O horário não pode ficar no futuro.");
-                long id = Banco.de(MainActivity.this).registrar(o.getInt("ml"), o.optString("bebida", "agua"),
+                String prova = o.optString("prova", "");
+                if (!prova.isEmpty() && !Provas.arquivo(MainActivity.this, prova).isFile())
+                    throw new IllegalArgumentException("O arquivo da prova sumiu. Anexe de novo.");
+                Banco b = Banco.de(MainActivity.this);
+                long id = b.registrar(o.getInt("ml"), o.optString("bebida", "agua"),
                     o.optLong("local", 0), o.optString("motivo", ""), "app", quando);
+                if (!prova.isEmpty()) b.definirProva(id, prova, o.optString("provaTipo"), o.optString("provaOrigem"));
                 return ok(id);
             } catch (Exception e) {
                 return erro(e);
@@ -530,17 +788,51 @@ public class MainActivity extends Activity {
             String c = copiaPendente;
             if (c == null) return erro(new Exception("Escolha o arquivo da cópia primeiro."));
             try {
-                // Antes de trocar, guarda os dados atuais dentro do app, por segurança.
-                String atual = Banco.de(MainActivity.this).exportar();
-                try (FileOutputStream o = new FileOutputStream(new File(getFilesDir(), "antes-de-restaurar.json"))) {
-                    o.write(atual.getBytes(StandardCharsets.UTF_8));
-                }
-                Banco.de(MainActivity.this).importar(c);
+                restaurar(new File(c), copiaZip);
                 copiaPendente = null;
+                new File(c).delete();
                 return ok(null);
             } catch (Exception e) {
                 return erro(e);
             }
+        }
+
+        // ---- prova (foto ou vídeo)
+        /** tipo: "foto" ou "video". Resposta em window.__provaPronta(json, erro). */
+        @JavascriptInterface
+        public void provaCamera(String tipo) {
+            runOnUiThread(() -> abrirCamera("video".equals(tipo)));
+        }
+
+        @JavascriptInterface
+        public void provaGaleria() {
+            runOnUiThread(MainActivity.this::abrirGaleria);
+        }
+
+        /** Liga a prova a um registro já salvo ({nome,tipo,origem}; nome vazio tira a prova). */
+        @JavascriptInterface
+        public String definirProva(String id, String json) {
+            try {
+                JSONObject o = new JSONObject(json);
+                Banco.de(MainActivity.this).definirProva(Long.parseLong(id), o.optString("nome", ""), o.optString("tipo", ""), o.optString("origem", ""));
+                return ok(null);
+            } catch (Exception e) {
+                return erro(e);
+            }
+        }
+
+        @JavascriptInterface
+        public void abrirProva(String nome) {
+            runOnUiThread(() -> {
+                try {
+                    Uri u = ArquivoProvider.uri(Provas.PASTA, nome);
+                    Intent i = new Intent(Intent.ACTION_VIEW).setDataAndType(u, Provas.tipoMime(nome))
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(i);
+                } catch (Exception e) {
+                    chamarJs("__aviso", "Não encontrei um app para abrir este arquivo.");
+                }
+            });
         }
 
         // ---- versão e atualização pelo GitHub

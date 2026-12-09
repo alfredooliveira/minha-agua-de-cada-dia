@@ -114,8 +114,11 @@ function fecharAviso() { $('#aviso').classList.add('oculto'); }
 
 var aoFecharJanela = null;
 
+var receptorProva = null;      // quem recebe a foto/vídeo quando a câmera ou a galeria devolve
+
 function abrirJanela(html, aoFechar) {
   fecharAviso();
+  receptorProva = null;
   var j = $('#janela');
   j.innerHTML = html;
   j.classList.remove('oculto');
@@ -175,7 +178,7 @@ function registrarRapido(ml) {
   if (antes < E.meta && E.agua >= E.meta) { festa(); return; }
   aviso('+' + ml + ' ml de água', [
     { texto: 'Desfazer', fn: function () { chamar('apagarRegistro', String(r.id)); carregar(); desenhar(); } },
-    { texto: 'Onde/por quê', fn: function () { var reg = registroDeHoje(r.id); if (reg) janelaRegistro(reg, { focarMotivo: true }); } }
+    { texto: 'Detalhes', fn: function () { var reg = registroDeHoje(r.id); if (reg) janelaRegistro(reg, { focarMotivo: true }); } }
   ]);
 }
 
@@ -250,11 +253,86 @@ function janelaRegistro(reg, opcoes) {
   });
   html += '</div><input type="text" id="motivo" maxlength="60" style="margin-top:8px" placeholder="Ou escreva outro motivo…" value="' + esc(listaMotivos.indexOf(r.motivo) >= 0 && r.motivo ? '' : r.motivo) + '">';
 
+  html += '<label class="campo">Prova (opcional)</label><div id="prova"></div>';
+
   html += '<div class="linha-btn">' + (novo ? '<button class="btn" id="cancelar">Cancelar</button>' : '<button class="btn perigo" id="apagar">Apagar</button>') +
     '<button class="btn principal" id="salvar">Salvar</button></div>';
 
   var j = abrirJanela(html);
   var campoMl = j.querySelector('#ml');
+
+  // ---- prova: foto ou vídeo (câmera ou galeria). Registro já salvo: anexa na hora. Registro novo: anexa ao salvar.
+  var prova = reg && reg.prova ? { nome: reg.prova, tipo: reg.provaTipo, origem: reg.provaOrigem } : null;
+  var esperandoProva = '';
+  var confirmandoRemocao = false;
+  function desenharProva() {
+    var caixa = j.querySelector('#prova');
+    if (!caixa) return;
+    var h;
+    if (esperandoProva) {
+      h = '<div class="caixa pequeno">⏳ ' + esc(esperandoProva) + '</div>';
+    } else if (prova) {
+      var origem = prova.origem === 'galeria' ? 'escolhida da galeria' : 'feita na hora pela câmera';
+      var miniatura = prova.tipo === 'foto'
+        ? '<img class="miniatura" id="ver-prova" src="file://' + esc(E.sistema.pastaProvas + '/' + prova.nome) + '" onerror="this.outerHTML=\'<div class=&quot;miniatura&quot; id=&quot;ver-prova&quot;>📷</div>\'">'
+        : '<div class="miniatura" id="ver-prova">🎥</div>';
+      h = '<div class="prova">' + miniatura + '<div class="info"><b>' + (prova.tipo === 'foto' ? '📷 Foto' : '🎥 Vídeo') + '</b>' +
+        '<span class="pequeno">' + origem + '</span>' +
+        '<div class="chips" style="margin-top:6px"><button class="chip mini" id="abrir-prova">Ver</button>' +
+        '<button class="chip mini" id="trocar-prova">Trocar</button>' +
+        '<button class="chip mini perigo" id="remover-prova">' + (confirmandoRemocao ? 'Toque de novo para remover' : 'Remover') + '</button></div></div></div>';
+    } else {
+      h = '<div class="chips"><button class="chip mini" data-cap="foto">📷 Tirar foto</button>' +
+        '<button class="chip mini" data-cap="video">🎥 Gravar vídeo (até 30 s)</button>' +
+        '<button class="chip mini" data-cap="galeria">🖼️ Da galeria</button></div>' +
+        '<div class="pequeno" style="margin-top:6px">Mostra que o registro foi de verdade. A marca “feita na hora” só aparece em foto ou vídeo da câmera.</div>';
+    }
+    caixa.innerHTML = h;
+    Array.prototype.forEach.call(caixa.querySelectorAll('[data-cap]'), function (b) {
+      b.onclick = function () { pedirProva(b.getAttribute('data-cap')); };
+    });
+    var x;
+    if ((x = caixa.querySelector('#abrir-prova'))) x.onclick = function () { Android.abrirProva(prova.nome); };
+    if ((x = caixa.querySelector('#ver-prova'))) x.onclick = function () { Android.abrirProva(prova.nome); };
+    if ((x = caixa.querySelector('#trocar-prova'))) x.onclick = function () { prova = null; confirmandoRemocao = false; desenharProva(); };
+    if ((x = caixa.querySelector('#remover-prova'))) x.onclick = function () {
+      if (!confirmandoRemocao) { confirmandoRemocao = true; desenharProva(); return; }
+      confirmandoRemocao = false;
+      if (!novo) {
+        var res = chamar('definirProva', String(r.id), JSON.stringify({ nome: '' }));
+        if (!res || res.erro) return;
+        carregar(); desenhar();
+        aviso('Prova removida.');
+      }
+      prova = null;
+      desenharProva();
+    };
+  }
+  function pedirProva(qual) {
+    esperandoProva = qual === 'galeria' ? 'Escolha a foto ou o vídeo…' : (qual === 'video' ? 'Gravando o vídeo…' : 'Tirando a foto…');
+    desenharProva();
+    receptorProva = function (json, erro) {
+      esperandoProva = '';
+      receptorProva = null;
+      if (json) {
+        var p = JSON.parse(json);
+        if (!novo) {
+          var res = chamar('definirProva', String(r.id), JSON.stringify(p));
+          if (!res || res.erro) { desenharProva(); return; }
+          carregar(); desenhar();
+          aviso(p.tipo === 'foto' ? 'Foto anexada ao registro.' : 'Vídeo anexado ao registro.');
+        }
+        prova = p;
+      } else if (erro) {
+        aviso(erro, null, 6000);
+      }
+      desenharProva();
+    };
+    if (qual === 'galeria') Android.provaGaleria();
+    else Android.provaCamera(qual);
+  }
+  desenharProva();
+  if (opcoes.prova && !prova) pedirProva(opcoes.prova);
 
   function mostrarConta() {
     var b = bebida(r.bebida);
@@ -365,6 +443,8 @@ function janelaRegistro(reg, opcoes) {
       local: localSel || 0,
       motivo: campoMotivo.value.trim() || motivoSel || ''
     };
+    if (novo && prova) { dados.prova = prova.nome; dados.provaTipo = prova.tipo; dados.provaOrigem = prova.origem; }
+    if (esperandoProva) { aviso('Espere a foto ou o vídeo terminar de chegar.'); return; }
     var antes = E.agua;
     var res;
     if (novo) res = chamar('registrar', JSON.stringify(dados));
@@ -442,6 +522,7 @@ function itemRegistro(r) {
   if (l && r.bebida !== 'agua') detalhe.push(l.icone + ' ' + l.nome);
   if (origem) detalhe.push(origem);
   if (r.motivo) detalhe.push(r.motivo);
+  if (r.prova) detalhe.push(r.provaTipo === 'video' ? '🎥 vídeo' : '📷 foto');
   var titulo = r.bebida === 'agua' ? (l ? l.nome : 'Água') : b.nome;
   return '<li class="toque" data-id="' + r.id + '"><div class="ic">' + esc(l && r.bebida === 'agua' ? l.icone : b.icone) + '</div>' +
     '<div class="meio"><div class="t">' + esc(titulo) + '</div>' +
@@ -827,9 +908,12 @@ function telaAjustes() {
 
   // cópia
   var ultimo = parseInt(a.ultimo_backup, 10) || 0;
+  var s0 = E.sistema || {};
   h += '<div class="cartao" id="copia"><h2>💾 Cópia de segurança</h2><p class="sub">' +
     (ultimo ? 'Última cópia: ' + dataCurta(diaDe(ultimo)) + ' às ' + hora(ultimo) + '.' : 'Nenhuma cópia feita ainda.') +
-    '<br>A cópia vai para o Google Drive: toque em Salvar cópia e depois em Salvar na tela do Drive. Aos domingos, às 20h, o app lembra se faz uma semana sem cópia.</p>' +
+    '<br>A cópia vai para o Google Drive: toque em Salvar cópia e depois em Salvar na tela do Drive. Ela leva também as fotos e os vídeos de prova' +
+    (s0.provas ? ' (' + s0.provas + (s0.provas === 1 ? ' arquivo, ' : ' arquivos, ') + (s0.provasBytes / 1048576).toFixed(1).replace('.', ',') + ' MB)' : '') +
+    '. Aos domingos, às 20h, o app lembra se faz uma semana sem cópia.</p>' +
     '<div class="linha-btn"><button class="btn principal" id="salvar-copia">Salvar cópia</button><button class="btn" id="restaurar">Restaurar</button></div></div>';
 
   // permissões
@@ -929,8 +1013,11 @@ function janelaBebida(b) {
 // ============================================================== cópia de segurança
 
 function salvarCopia() {
-  var r = chamar('salvarCopia');
-  if (r && !r.erro) { carregar(); desenhar(); }
+  aviso('Preparando a cópia…', null, 20000);
+  setTimeout(function () {
+    var r = chamar('salvarCopia');
+    if (r && !r.erro) { fecharAviso(); carregar(); desenhar(); }
+  }, 60);
 }
 
 window.__copiaAberta = function (json, erro) {
@@ -938,7 +1025,8 @@ window.__copiaAberta = function (json, erro) {
   var s = JSON.parse(json);
   var periodo = s.registros ? ' de ' + dataCurta(diaDe(s.de)) + ' a ' + dataCurta(diaDe(s.ate)) : '';
   confirmar('Restaurar esta cópia?',
-    'A cópia de ' + (s.criado ? dataCurta(diaDe(s.criado)) : '?') + ' tem ' + s.registros + ' registros' + periodo + '. ' +
+    'A cópia de ' + (s.criado ? dataCurta(diaDe(s.criado)) : '?') + ' tem ' + s.registros + ' registros' + periodo +
+    (s.provas ? ' e ' + s.provas + (s.provas === 1 ? ' foto/vídeo' : ' fotos/vídeos') : '') + '. ' +
     'Todos os dados de agora serão trocados pelos da cópia.', 'Restaurar', function () {
       var r = chamar('restaurarCopia');
       if (r && !r.erro) { carregar(); desenhar(); aviso('Cópia restaurada.'); }
@@ -980,6 +1068,21 @@ window.__aviso = function (msg) { aviso(msg); };
 window.__atualizarTela = function () {
   carregar();
   desenhar();
+};
+
+/** Vindo do aviso da tag: abre a janela do registro para anexar a prova. */
+window.__abrirRegistro = function (id) {
+  carregar();
+  irPara('hoje');
+  var reg = registroDeHoje(id);
+  if (reg) janelaRegistro(reg);
+  else aviso('Não encontrei esse registro.');
+};
+
+/** Resposta da câmera ou da galeria. */
+window.__provaPronta = function (json, erro) {
+  if (receptorProva) receptorProva(json, erro);
+  else if (erro) aviso(erro, null, 6000);
 };
 
 window.__abrir = function (tela) {

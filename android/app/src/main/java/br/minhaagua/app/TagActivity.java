@@ -243,6 +243,17 @@ public class TagActivity extends Activity {
         adicionar(l, botao("Mudar quantidade", false, v -> mostrarQuantidades(ml)), false);
         adicionar(l, botao("OK", true, v -> finish()), true);
         c.addView(l);
+
+        // Foto ou vídeo como prova: abre o app direto na janela deste registro.
+        LinearLayout l2 = linha();
+        final long id = registroId;
+        adicionar(l2, botao(r.optString("prova").isEmpty() ? "📷 Anexar foto ou vídeo" : "📷 Ver ou trocar a prova", false, v -> {
+            startActivity(new Intent(this, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .putExtra(MainActivity.EXTRA_REGISTRO, id));
+            finish();
+        }), true);
+        c.addView(l2);
     }
 
     private void desfazer() {

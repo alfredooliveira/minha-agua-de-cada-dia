@@ -8,8 +8,9 @@ App Android para estimular e controlar a água que você bebe durante o dia, com
 - **Meta**: calculada pelo peso e pela idade (35 ml/kg de 18 a 54 anos, 30 ml/kg de 55 a 65, 25 ml/kg a partir de 66). Muda sozinha no aniversário em que a faixa muda, com aviso. Dá para usar uma meta manual.
 - **Ritmo e lembretes**: a meta é distribuída entre a hora de acordar e a hora "meta até". O app confere de meia em meia hora; se você estiver pelo menos um copo atrás, ele avisa (no máximo uma vez por hora), só entre acordar e dormir.
 - **Outras bebidas** (café, chá, suco, leite, refrigerante, isotônico, água de coco, água saborizada, cerveja, vinho…): ficam à parte e não contam na meta, exceto a água saborizada. Cada registro sem tag pode ter um **"onde/por quê"**.
+- **Prova (opcional)**: foto ou vídeo (até 30 s) em cada registro, pela câmera (marcada como "feita na hora") ou pela galeria. Também dá para anexar pelo aviso da tag.
 - **Histórico** editável (quantidade, horário, local, motivo, apagar) e **gráficos** de 7 e 30 dias: por dia, por local, por horário, outras bebidas e motivos. Sequência de dias com a meta cumprida.
-- **Cópia de segurança**: em Ajustes › Salvar cópia, o arquivo vai para o Google Drive. Aos domingos, às 20h, o app lembra se faz uma semana sem cópia. Restaurar lê o arquivo de volta.
+- **Cópia de segurança**: em Ajustes › Salvar cópia, o arquivo .zip (dados, fotos e vídeos) vai para o Google Drive. Cópias antigas em .json também podem ser restauradas. Aos domingos, às 20h, o app lembra se faz uma semana sem cópia. Restaurar lê o arquivo de volta.
 - Os dados ficam só no celular.
 
 ## Como sai uma versão nova

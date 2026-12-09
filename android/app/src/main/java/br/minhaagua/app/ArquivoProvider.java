@@ -13,7 +13,12 @@ import java.io.FileNotFoundException;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Entrega (só para leitura) o arquivo da cópia de segurança ao Google Drive. */
+/**
+ * Entrega arquivos do app a outros apps, só com permissão dada caso a caso:
+ *  - content://br.minhaagua.app.arquivos/copias/NOME  → cópia de segurança (leitura, para o Google Drive)
+ *  - content://br.minhaagua.app.arquivos/provas/NOME  → foto/vídeo de prova (leitura, para ver no visualizador);
+ *    a câmera pode escrever só nos temporários (nomes "tmp-…").
+ */
 public class ArquivoProvider extends ContentProvider {
 
     static final String AUTORIDADE = "br.minhaagua.app.arquivos";
@@ -24,24 +29,41 @@ public class ArquivoProvider extends ContentProvider {
         return true;
     }
 
-    private File arquivo(Uri uri) throws FileNotFoundException {
-        String nome = uri.getLastPathSegment();
-        if (nome == null || nome.contains("/") || nome.contains("..")) throw new FileNotFoundException();
-        File f = new File(new File(getContext().getCacheDir(), PASTA), nome);
-        if (!f.isFile()) throw new FileNotFoundException();
+    static Uri uri(String pasta, String nome) {
+        return new Uri.Builder().scheme("content").authority(AUTORIDADE).appendPath(pasta).appendPath(nome).build();
+    }
+
+    private File arquivo(Uri uri, boolean escrita) throws FileNotFoundException {
+        List<String> partes = uri.getPathSegments();
+        if (partes.size() != 2) throw new FileNotFoundException();
+        String pasta = partes.get(0), nome = partes.get(1);
+        if (!Provas.nomeValido(nome)) throw new FileNotFoundException();
+        File base;
+        if (PASTA.equals(pasta)) {
+            if (escrita) throw new FileNotFoundException("Só leitura.");
+            base = new File(getContext().getCacheDir(), PASTA);
+        } else if (Provas.PASTA.equals(pasta)) {
+            if (escrita && !nome.startsWith("tmp-")) throw new FileNotFoundException("Só leitura.");
+            base = Provas.pasta(getContext());
+        } else {
+            throw new FileNotFoundException();
+        }
+        File f = new File(base, nome);
+        if (!escrita && !f.isFile()) throw new FileNotFoundException();
         return f;
     }
 
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String modo) throws FileNotFoundException {
-        if (!"r".equals(modo)) throw new FileNotFoundException("Só leitura.");
-        return ParcelFileDescriptor.open(arquivo(uri), ParcelFileDescriptor.MODE_READ_ONLY);
+        boolean escrita = !"r".equals(modo);
+        File f = arquivo(uri, escrita);
+        return ParcelFileDescriptor.open(f, escrita ? ParcelFileDescriptor.parseMode(modo) : ParcelFileDescriptor.MODE_READ_ONLY);
     }
 
     @Override
     public Cursor query(Uri uri, String[] projecao, String selecao, String[] args, String ordem) {
         File f;
-        try { f = arquivo(uri); } catch (FileNotFoundException e) { return null; }
+        try { f = arquivo(uri, false); } catch (FileNotFoundException e) { return null; }
         if (projecao == null) projecao = new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE};
         List<String> cols = new ArrayList<>();
         List<Object> vals = new ArrayList<>();
@@ -56,7 +78,8 @@ public class ArquivoProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
-        return "application/json";
+        String nome = uri.getLastPathSegment();
+        return nome == null ? null : Provas.tipoMime(nome);
     }
 
     @Override

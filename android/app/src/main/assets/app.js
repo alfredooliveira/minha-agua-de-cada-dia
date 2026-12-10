@@ -899,7 +899,7 @@ function telaAjustes() {
     '<div><label class="campo">Dormir</label><input type="time" id="dormir" value="' + esc(a.dormir) + '"></div></div>' +
     '<div class="interruptor"><span>Lembretes quando estiver atrasado</span><input type="checkbox" id="lembretes"' + (a.lembretes === '1' ? ' checked' : '') + '></div>' +
     '<label class="campo">Tamanho do copo do lembrete (ml)</label><input type="number" id="copo" inputmode="numeric" min="50" max="2000" value="' + esc(a.copo_lembrete) + '">' +
-    '<div class="pequeno">O app confere de meia em meia hora, entre acordar e dormir. Se você estiver pelo menos um copo atrás do ritmo, ele avisa (no máximo uma vez por hora), com um botão para registrar ali mesmo.</div></div>';
+    '<div class="pequeno">O app confere de meia em meia hora, entre acordar e dormir. Se você estiver pelo menos um copo atrás do ritmo, o celular vibra (sem som) e mostra o aviso, a cada 30 minutos até você voltar ao ritmo, com um botão para registrar ali mesmo.</div></div>';
 
   h += '<div class="cartao"><h2>👆 Botões de registro</h2>' +
     '<label class="campo">Botões da tela Hoje (ml)</label><div class="duas"><input type="number" id="app1" value="' + bApp[0] + '"><input type="number" id="app2" value="' + bApp[1] + '"></div>' +

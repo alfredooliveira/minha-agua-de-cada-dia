@@ -17,7 +17,11 @@ import java.util.Locale;
 /** Notificações (lembretes, parabéns, mudança de meta, cópia de segurança) e vibração. */
 public final class Avisos {
 
-    static final String CANAL_LEMBRETES = "lembretes";
+    /** Canal novo (só vibração, sem som). O canal antigo "lembretes" tinha som e é apagado. */
+    static final String CANAL_LEMBRETES = "lembretes_vibracao";
+    private static final String CANAL_LEMBRETES_ANTIGO = "lembretes";
+    /** Vibração do lembrete: dois toques. */
+    static final long[] VIBRACAO = {0, 450, 250, 450};
     static final String CANAL_AVISOS = "avisos";
 
     static final int ID_LEMBRETE = 1;
@@ -40,8 +44,12 @@ public final class Avisos {
     static void criarCanais(Context c) {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager nm = c.getSystemService(NotificationManager.class);
+        nm.deleteNotificationChannel(CANAL_LEMBRETES_ANTIGO);
         NotificationChannel l = new NotificationChannel(CANAL_LEMBRETES, "Lembretes de beber água", NotificationManager.IMPORTANCE_DEFAULT);
-        l.setDescription("Só aparecem quando você está atrasado em relação ao ritmo do dia.");
+        l.setDescription("Vibram (sem som) a cada 30 minutos enquanto você estiver atrasado em relação ao ritmo do dia.");
+        l.setSound(null, null);
+        l.enableVibration(true);
+        l.setVibrationPattern(VIBRACAO);
         nm.createNotificationChannel(l);
         NotificationChannel a = new NotificationChannel(CANAL_AVISOS, "Conquistas e avisos", NotificationManager.IMPORTANCE_DEFAULT);
         a.setDescription("Meta cumprida, mudança de meta e lembrete da cópia de segurança.");
@@ -80,11 +88,19 @@ public final class Avisos {
     static void lembrete(Context c, int atraso, int agua, int meta, int copo) {
         String texto = "Você está " + atraso + " ml atrás do ritmo. Hoje: " + litros(agua) + " de " + litros(meta) + " L.";
         Notification.Builder b = montar(c, CANAL_LEMBRETES, "Hora de beber água 💧", texto, null);
+        if (Build.VERSION.SDK_INT < 26) semSomComVibracao(b);
         Intent beber = new Intent(c, Acoes.class).setAction(Acoes.ACAO_BEBER)
             .putExtra(Acoes.EXTRA_ML, copo).putExtra(Acoes.EXTRA_ORIGEM, "notificacao");
         PendingIntent pi = PendingIntent.getBroadcast(c, 300, beber, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         b.addAction(new Notification.Action.Builder(Icon.createWithResource(c, R.drawable.ic_gota), "+" + copo + " ml", pi).build());
         mostrar(c, ID_LEMBRETE, b.build());
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void semSomComVibracao(Notification.Builder b) {
+        b.setDefaults(0);
+        b.setSound(null);
+        b.setVibrate(VIBRACAO);
     }
 
     static void parabens(Context c, int agua, int meta, int sequencia) {
@@ -137,8 +153,8 @@ public final class Avisos {
         int atraso = b.esperadoAgora(meta) - agua;
         if (atraso < copo) return;
         long agora = System.currentTimeMillis();
-        // No máximo um aviso por hora (com folga de 2 minutos, porque o Android pode atrasar a conferência).
-        if (agora - b.ajLong("ultimo_lembrete") < 58 * 60 * 1000L) return;
+        // Um aviso a cada conferência de meia hora (folga de 5 minutos, porque o Android pode atrasar a conferência).
+        if (agora - b.ajLong("ultimo_lembrete") < 25 * 60 * 1000L) return;
         b.defAj("ultimo_lembrete", String.valueOf(agora));
         lembrete(c, atraso, agua, meta, copo);
     }

@@ -31,6 +31,16 @@ function esc(s) {
 /** 1250 → "1,25" */
 function L(ml) { return (ml / 1000).toFixed(2).replace('.', ','); }
 
+/** "Almoço; Calor" → ["Almoço", "Calor"] (vários motivos ficam separados por ponto e vírgula). */
+function partesMotivo(m) {
+  var vistos = {};
+  return String(m || '').split(';').map(function (x) { return x.trim(); }).filter(function (x) {
+    if (!x || vistos[x.toLowerCase()]) return false;
+    vistos[x.toLowerCase()] = true;
+    return true;
+  });
+}
+
 function doisDig(n) { return (n < 10 ? '0' : '') + n; }
 
 function hora(ms) { var d = new Date(ms); return doisDig(d.getHours()) + ':' + doisDig(d.getMinutes()); }
@@ -245,13 +255,14 @@ function janelaRegistro(reg, opcoes) {
     '<button class="btn principal" id="nl-criar">Criar local</button></div>' +
     '<div class="pequeno" style="margin-top:6px">Depois, se quiser, grave uma tag para ele na aba Tags.</div></div>';
 
-  html += '<label class="campo">Onde / por quê (opcional)</label><div class="chips" id="motivos">';
+  html += '<label class="campo">Onde / por quê (opcional, pode marcar vários)</label><div class="chips" id="motivos">';
+  var motivosDoRegistro = partesMotivo(r.motivo);
   var listaMotivos = (E.motivos || []).slice();
-  if (r.motivo && listaMotivos.indexOf(r.motivo) < 0) listaMotivos.unshift(r.motivo);
+  motivosDoRegistro.slice().reverse().forEach(function (m) { if (listaMotivos.indexOf(m) < 0) listaMotivos.unshift(m); });
   listaMotivos.forEach(function (m) {
-    html += '<button class="chip mini' + (m === r.motivo ? ' sel' : '') + '" data-m="' + esc(m) + '">' + esc(m) + '</button>';
+    html += '<button class="chip mini' + (motivosDoRegistro.indexOf(m) >= 0 ? ' sel' : '') + '" data-m="' + esc(m) + '">' + esc(m) + '</button>';
   });
-  html += '</div><input type="text" id="motivo" maxlength="60" style="margin-top:8px" placeholder="Ou escreva outro motivo…" value="' + esc(listaMotivos.indexOf(r.motivo) >= 0 && r.motivo ? '' : r.motivo) + '">';
+  html += '</div><input type="text" id="motivo" maxlength="60" style="margin-top:8px" placeholder="Outro motivo (é somado aos marcados)…" value="">';
 
   html += '<label class="campo">Prova (opcional)</label><div id="prova"></div>';
 
@@ -400,21 +411,20 @@ function janelaRegistro(reg, opcoes) {
     aviso('Local “' + dados.nome + '” criado.');
   };
 
-  // ---- motivo: botões pequenos (um toque marca, outro desmarca) ou texto livre
+  // ---- motivos: vários botões podem ficar marcados (um toque marca, outro desmarca) + texto livre somado
   var campoMotivo = j.querySelector('#motivo');
-  var motivoSel = campoMotivo.value ? '' : r.motivo;
+  var motivosSel = motivosDoRegistro.slice();
   function marcarMotivos() {
-    Array.prototype.forEach.call(j.querySelectorAll('[data-m]'), function (x) { x.classList.toggle('sel', x.getAttribute('data-m') === motivoSel); });
+    Array.prototype.forEach.call(j.querySelectorAll('[data-m]'), function (x) { x.classList.toggle('sel', motivosSel.indexOf(x.getAttribute('data-m')) >= 0); });
   }
   Array.prototype.forEach.call(j.querySelectorAll('[data-m]'), function (c) {
     c.onclick = function () {
       var m = c.getAttribute('data-m');
-      motivoSel = motivoSel === m ? '' : m;
-      if (motivoSel) campoMotivo.value = '';
+      var i = motivosSel.indexOf(m);
+      if (i >= 0) motivosSel.splice(i, 1); else motivosSel.push(m);
       marcarMotivos();
     };
   });
-  campoMotivo.oninput = function () { if (campoMotivo.value.trim()) { motivoSel = ''; marcarMotivos(); } };
   if (opcoes.focarMotivo) setTimeout(function () { var m = j.querySelector('#motivos'); if (m) m.scrollIntoView({ block: 'center' }); }, 200);
 
   var cancelar = j.querySelector('#cancelar');
@@ -441,7 +451,7 @@ function janelaRegistro(reg, opcoes) {
       bebida: r.bebida,
       quando: quando,
       local: localSel || 0,
-      motivo: campoMotivo.value.trim() || motivoSel || ''
+      motivo: partesMotivo(motivosSel.concat([campoMotivo.value.replace(/;/g, ',')]).join(';')).join('; ')
     };
     if (novo && prova) { dados.prova = prova.nome; dados.provaTipo = prova.tipo; dados.provaOrigem = prova.origem; }
     if (esperandoProva) { aviso('Espere a foto ou o vídeo terminar de chegar.'); return; }
@@ -521,7 +531,7 @@ function itemRegistro(r) {
   var detalhe = [hora(r.quando)];
   if (l && r.bebida !== 'agua') detalhe.push(l.icone + ' ' + l.nome);
   if (origem) detalhe.push(origem);
-  if (r.motivo) detalhe.push(r.motivo);
+  if (r.motivo) detalhe.push(partesMotivo(r.motivo).join(' + '));
   if (r.prova) detalhe.push(r.provaTipo === 'video' ? '🎥 vídeo' : '📷 foto');
   var titulo = r.bebida === 'agua' ? (l ? l.nome : 'Água') : b.nome;
   return '<li class="toque" data-id="' + r.id + '"><div class="ic">' + esc(l && r.bebida === 'agua' ? l.icone : b.icone) + '</div>' +
@@ -644,7 +654,7 @@ function telaGraficos() {
       var o = outras[r.bebida] || (outras[r.bebida] = { n: 0, ml: 0 });
       o.n++; o.ml += r.ml;
     }
-    if (r.motivo) motivos[r.motivo] = (motivos[r.motivo] || 0) + 1;
+    partesMotivo(r.motivo).forEach(function (m) { motivos[m] = (motivos[m] || 0) + 1; });
   });
 
   // Dias do período (sem contar hoje, que ainda não terminou) para média e % de dias cumpridos.

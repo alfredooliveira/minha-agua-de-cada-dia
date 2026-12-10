@@ -684,10 +684,28 @@ public final class Banco extends SQLiteOpenHelper {
     public JSONArray motivos() {
         JSONArray a = new JSONArray();
         java.util.LinkedHashSet<String> lista = new java.util.LinkedHashSet<>();
+        // Um registro pode ter vários motivos, guardados como "Almoço; Calor": conta cada um separado.
+        final Map<String, Integer> vezes = new HashMap<>();
+        final Map<String, Long> ultima = new HashMap<>();
         try (Cursor c = getReadableDatabase().rawQuery(
-                "SELECT motivo, COUNT(*) n FROM registros WHERE motivo<>'' GROUP BY motivo ORDER BY n DESC, MAX(quando) DESC LIMIT 12", null)) {
-            while (c.moveToNext()) lista.add(c.getString(0));
+                "SELECT motivo, COUNT(*), MAX(quando) FROM registros WHERE motivo<>'' GROUP BY motivo", null)) {
+            while (c.moveToNext()) {
+                for (String parte : c.getString(0).split(";")) {
+                    String m = parte.trim();
+                    if (m.isEmpty()) continue;
+                    Integer v = vezes.get(m);
+                    vezes.put(m, (v == null ? 0 : v) + c.getInt(1));
+                    Long u = ultima.get(m);
+                    if (u == null || c.getLong(2) > u) ultima.put(m, c.getLong(2));
+                }
+            }
         }
+        java.util.List<String> usados = new java.util.ArrayList<>(vezes.keySet());
+        java.util.Collections.sort(usados, (x, y) -> {
+            int d = vezes.get(y) - vezes.get(x);
+            return d != 0 ? d : Long.compare(ultima.get(y), ultima.get(x));
+        });
+        for (int i = 0; i < usados.size() && i < 12; i++) lista.add(usados.get(i));
         for (String s : new String[]{"Café da manhã", "Almoço", "Jantar", "Exercício", "Reunião", "Encontro social", "Calor", "Sede"}) lista.add(s);
         for (String s : lista) a.put(s);
         return a;

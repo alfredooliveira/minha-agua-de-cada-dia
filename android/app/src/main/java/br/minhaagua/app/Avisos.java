@@ -28,6 +28,7 @@ public final class Avisos {
     static final int ID_PARABENS = 2;
     static final int ID_META = 3;
     static final int ID_COPIA = 4;
+    static final int ID_DIARIO = 5;
 
     /** Extra da MainActivity: qual tela abrir ("ajustes"). */
     static final String EXTRA_ABRIR = "abrir";
@@ -62,7 +63,7 @@ public final class Avisos {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, canal) : new Notification.Builder(c);
         Intent i = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         if (abrir != null) i.putExtra(EXTRA_ABRIR, abrir);
-        PendingIntent abrirApp = PendingIntent.getActivity(c, abrir == null ? 0 : 1, i,
+        PendingIntent abrirApp = PendingIntent.getActivity(c, abrir == null ? 0 : (abrir.hashCode() & 0x7fff) + 1, i,
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         b.setSmallIcon(R.drawable.ic_gota)
             .setColor(0xFF0B6FB8)
@@ -139,7 +140,25 @@ public final class Avisos {
         Widget.atualizarTodos(c);
         conferirFaixaDeIdade(c, b);
         conferirCopia(c, b);
+        conferirDiario(c, b);
         conferirAgua(c, b);
+    }
+
+    /** Avisa quando o diário miccional de 3 dias começa e quando termina. */
+    private static void conferirDiario(Context c, Banco b) {
+        long ini = b.ajLong("diario_inicio"), fim = b.ajLong("diario_fim"), agora = System.currentTimeMillis();
+        if (ini <= 0 || fim <= ini) return;
+        String chave = String.valueOf(ini);
+        if (agora >= ini && agora < fim && !chave.equals(b.aj("diario_avisou_inicio"))) {
+            b.defAj("diario_avisou_inicio", chave);
+            mostrar(c, ID_DIARIO, montar(c, CANAL_AVISOS, "Diário miccional começou 📋",
+                "Durante 3 dias, anote o volume (ml) de cada ida ao banheiro e tudo o que beber.", null).build());
+        }
+        if (agora >= fim && !chave.equals(b.aj("diario_avisou_fim"))) {
+            b.defAj("diario_avisou_fim", chave);
+            mostrar(c, ID_DIARIO, montar(c, CANAL_AVISOS, "Diário miccional concluído ✅",
+                "Os 3 dias terminaram. Toque para gerar o relatório para o médico.", "relatorio").build());
+        }
     }
 
     private static void conferirAgua(Context c, Banco b) {

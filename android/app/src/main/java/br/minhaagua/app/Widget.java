@@ -42,6 +42,9 @@ public class Widget extends AppWidgetProvider {
             v.setOnClickPendingIntent(ids[i], PendingIntent.getBroadcast(c, 201 + i, beber,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
         }
+        Intent ida = new Intent(c, Acoes.class).setAction(Acoes.ACAO_IDA);
+        v.setOnClickPendingIntent(R.id.widget_botao3, PendingIntent.getBroadcast(c, 205, ida,
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
         Intent abrir = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         PendingIntent pa = PendingIntent.getActivity(c, 210, abrir, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         v.setOnClickPendingIntent(R.id.widget_info, pa);

@@ -25,7 +25,8 @@
             android:maxLines="1"
             android:text="💧 0,00 de 2,80 L"
             android:textColor="#FFFFFF"
-            android:textSize="15sp"
+            android:textSize="14sp"
+            android:ellipsize="end"
             android:textStyle="bold" />
 
         <ProgressBar
@@ -45,9 +46,9 @@
         android:layout_height="40dp"
         android:layout_marginStart="8dp"
         android:background="@drawable/widget_botao"
-        android:minWidth="64dp"
-        android:paddingStart="8dp"
-        android:paddingEnd="8dp"
+        android:minWidth="54dp"
+        android:paddingStart="6dp"
+        android:paddingEnd="6dp"
         android:text="+250"
         android:textAllCaps="false"
         android:textColor="#075A96"
@@ -60,12 +61,25 @@
         android:layout_height="40dp"
         android:layout_marginStart="6dp"
         android:background="@drawable/widget_botao"
-        android:minWidth="64dp"
-        android:paddingStart="8dp"
-        android:paddingEnd="8dp"
+        android:minWidth="54dp"
+        android:paddingStart="6dp"
+        android:paddingEnd="6dp"
         android:text="+500"
         android:textAllCaps="false"
         android:textColor="#075A96"
         android:textSize="14sp"
         android:textStyle="bold" />
+
+    <Button
+        android:id="@+id/widget_botao3"
+        android:layout_width="wrap_content"
+        android:layout_height="40dp"
+        android:layout_marginStart="6dp"
+        android:background="@drawable/widget_botao"
+        android:minWidth="46dp"
+        android:paddingStart="6dp"
+        android:paddingEnd="6dp"
+        android:text="🚽"
+        android:textAllCaps="false"
+        android:textSize="18sp" />
 </LinearLayout>

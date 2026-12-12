@@ -365,7 +365,7 @@ function janelaRegistro(reg, opcoes) {
   // ---- local: botões pequenos, com "+ Novo local" que cria ali mesmo
   var localSel = r.local;
   function desenharLocais() {
-    var lista = E.locais.filter(function (l) { return l.ativo || l.id === localSel; });
+    var lista = E.locais.filter(function (l) { return (l.ativo || l.id === localSel) && l.tipo !== 'banheiro'; });
     var h = '<button class="chip mini' + (localSel ? '' : ' sel') + '" data-l="0">Sem local</button>';
     lista.forEach(function (l) {
       h += '<button class="chip mini' + (l.id === localSel ? ' sel' : '') + '" data-l="' + l.id + '">' + esc(l.icone + ' ' + l.nome) + (l.ativo ? '' : ' (apagado)') + '</button>';
@@ -482,6 +482,7 @@ function alertas() {
   if (!s.notificacoes) h += '<div class="alerta"><div class="txt">🔕 As notificações estão desligadas: os lembretes não vão aparecer.</div><button class="btn pequeno" id="a-notif">Ativar</button></div>';
   else if (!s.bateria && E.ajustes.lembretes === '1') h += '<div class="alerta"><div class="txt">🔋 Para os lembretes chegarem na hora, libere o app da economia de bateria.</div><button class="btn pequeno" id="a-bat">Liberar</button></div>';
   if (s.nfc && !s.nfcLigado) h += '<div class="alerta"><div class="txt">📡 O NFC está desligado: as tags não vão funcionar.</div><button class="btn pequeno" id="a-nfc">Ligar</button></div>';
+  h += alertaDiario();
   var ultimo = parseInt(E.ajustes.ultimo_backup, 10) || 0;
   var temDados = E.sequencia > 0 || E.registros.length > 0;
   if (temDados && Date.now() - ultimo > 7 * 86400000) {
@@ -497,6 +498,7 @@ function ligarAlertas(raiz) {
   if ((b = raiz.querySelector('#a-bat'))) b.onclick = function () { Android.pedirBateria(); };
   if ((b = raiz.querySelector('#a-nfc'))) b.onclick = function () { Android.abrirAjustesNfc(); };
   if ((b = raiz.querySelector('#a-copia'))) b.onclick = salvarCopia;
+  ligarAlertaDiario(raiz);
 }
 
 function anel(agua, meta) {
@@ -566,13 +568,15 @@ function telaHoje() {
     '<button class="btn" data-rapido="' + b[1] + '">+' + b[1] + ' ml<small>água</small></button></div>' +
     '<div class="linha-btn"><button class="btn" id="outra-qtd">💧 Outra quantidade</button><button class="btn" id="outra-beb">☕ Outra bebida</button></div></div>';
 
+  h += cartaoBanheiroHoje();
+
   var outras = resumoOutras(E.registros);
   if (outras) h += '<div class="cartao"><h2>Outras bebidas hoje</h2><div class="sub">' + esc(outras) + '</div><div class="pequeno" style="margin-top:6px">Ficam à parte: não contam na meta de água.</div></div>';
 
-  var regs = E.registros.slice().reverse();
+  var temAlgo = E.registros.length + E.idas.length + E.crises.length;
   h += '<div class="cartao"><h2>Registros de hoje</h2>';
-  if (!regs.length) h += '<div class="vazio">Nada ainda. Encoste numa tag ou use os botões acima.</div>';
-  else h += '<ul class="lista">' + regs.map(itemRegistro).join('') + '</ul><div class="pequeno" style="margin-top:6px">Toque num registro para mudar ou apagar.</div>';
+  if (!temAlgo) h += '<div class="vazio">Nada ainda. Encoste numa tag ou use os botões acima.</div>';
+  else h += '<ul class="lista">' + linhaDoTempo(E.registros, E.idas, E.crises) + '</ul><div class="pequeno" style="margin-top:6px">Toque num registro para mudar ou apagar.</div>';
   h += '</div>';
 
   var raiz = $('#conteudo');
@@ -586,7 +590,8 @@ function telaHoje() {
     var primeira = E.bebidas.filter(function (x) { return x.ativo && !x.contaMeta; })[0];
     janelaRegistro(null, { bebida: primeira ? primeira.codigo : 'agua', outraBebida: true });
   };
-  ligarItens(raiz, E.registros);
+  ligarBanheiroHoje(raiz);
+  ligarLinhaDoTempo(raiz, E.registros, E.idas, E.crises);
 }
 
 // ============================================================== tela: Histórico
@@ -612,10 +617,16 @@ function telaHistorico() {
   var outras = resumoOutras(regs);
   if (outras) h += '<div class="cartao"><h2>Outras bebidas</h2><div class="sub">' + esc(outras) + '</div></div>';
 
+  var nI = contarIdas(p.idas);
+  h += '<div class="cartao"><h2>🚽 Banheiro</h2><div class="sub">' + (nI.total ? textoIdas(nI) : 'Nenhuma ida anotada.') +
+    (nI.medidas ? '<br>Urina medida: ' + nI.volume + ' ml em ' + nI.medidas + ' de ' + nI.total + (nI.total === 1 ? ' ida' : ' idas') : '') +
+    (p.crises.length ? '<br>⚠️ ' + p.crises.length + (p.crises.length === 1 ? ' crise registrada' : ' crises registradas') : '') + '</div></div>';
+
   h += '<div class="cartao"><h2>Registros</h2>';
-  if (!regs.length) h += '<div class="vazio">Nenhum registro neste dia.</div>';
-  else h += '<ul class="lista">' + regs.slice().reverse().map(itemRegistro).join('') + '</ul>';
-  h += '<div class="linha-btn"><button class="btn" id="add">+ Adicionar registro neste dia</button></div></div>';
+  if (!regs.length && !p.idas.length && !p.crises.length) h += '<div class="vazio">Nenhum registro neste dia.</div>';
+  else h += '<ul class="lista">' + linhaDoTempo(regs, p.idas, p.crises) + '</ul>';
+  h += '<div class="pequeno" style="margin-top:8px">Adicionar neste dia:</div><div class="linha-btn" style="margin-top:6px">' +
+    '<button class="btn" id="add">💧 Bebida</button><button class="btn" id="add-ida">🚽 Banheiro</button><button class="btn" id="add-crise">⚠️ Crise</button></div></div>';
 
   var raiz = $('#conteudo');
   raiz.innerHTML = h;
@@ -626,12 +637,33 @@ function telaHistorico() {
     if (/^\d{4}-\d{2}-\d{2}$/.test(v) && v <= E.hoje) { diaHistorico = v; desenhar(); }
   };
   raiz.querySelector('#add').onclick = function () { janelaRegistro(null, { dia: diaHistorico }); };
-  ligarItens(raiz, regs);
+  raiz.querySelector('#add-ida').onclick = function () { janelaIda(null, { dia: diaHistorico }); };
+  raiz.querySelector('#add-crise').onclick = function () { janelaCrise(null, { dia: diaHistorico }); };
+  ligarLinhaDoTempo(raiz, regs, p.idas, p.crises);
 }
 
 // ============================================================== tela: Gráficos
 
+function seletorGraficos() {
+  return '<div class="seletor"><button data-g="agua"' + (graficoTipo === 'agua' ? ' class="ativa"' : '') + '>💧 Água</button>' +
+    '<button data-g="banheiro"' + (graficoTipo === 'banheiro' ? ' class="ativa"' : '') + '>🚽 Banheiro</button></div>' +
+    '<div class="seletor"><button data-p="7"' + (periodoGraficos === 7 ? ' class="ativa"' : '') + '>7 dias</button>' +
+    '<button data-p="30"' + (periodoGraficos === 30 ? ' class="ativa"' : '') + '>30 dias</button></div>';
+}
+
+function ligarSeletorGraficos(raiz) {
+  Array.prototype.forEach.call(raiz.querySelectorAll('[data-p]'), function (b) {
+    b.onclick = function () { periodoGraficos = +b.getAttribute('data-p'); desenhar(); };
+  });
+  Array.prototype.forEach.call(raiz.querySelectorAll('[data-g]'), function (b) {
+    b.onclick = function () { graficoTipo = b.getAttribute('data-g'); desenhar(); };
+  });
+  var r = raiz.querySelector('#abrir-relatorio');
+  if (r) r.onclick = function () { janelaRelatorio(); };
+}
+
 function telaGraficos() {
+  if (graficoTipo === 'banheiro') { telaGraficosBanheiro(); return; }
   var n = periodoGraficos;
   var ini = somarDias(E.hoje, -(n - 1));
   var p = chamar('periodo', ini, E.hoje);
@@ -664,8 +696,7 @@ function telaGraficos() {
   diasFechados.forEach(function (d) { somaFechados += porDia[d.dia].agua; });
   var media = diasFechados.length ? Math.round(somaFechados / diasFechados.length) : porDia[E.hoje].agua;
 
-  var h = '<div class="seletor"><button data-p="7"' + (n === 7 ? ' class="ativa"' : '') + '>7 dias</button>' +
-    '<button data-p="30"' + (n === 30 ? ' class="ativa"' : '') + '>30 dias</button></div>';
+  var h = seletorGraficos();
 
   h += '<div class="cartao"><div class="numeros">' +
     '<div><b>' + L(media) + '</b><span>litros por dia (média)</span></div>' +
@@ -738,12 +769,11 @@ function telaGraficos() {
       return '<span class="chip">' + esc(m) + ' · ' + motivos[m] + '</span>';
     }).join('') + '</div></div>';
   }
+  h += '<div class="linha-btn" style="margin-bottom:14px"><button class="btn" id="abrir-relatorio">📄 Relatório para o médico (PDF)</button></div>';
 
   var raiz = $('#conteudo');
   raiz.innerHTML = h;
-  Array.prototype.forEach.call(raiz.querySelectorAll('[data-p]'), function (b) {
-    b.onclick = function () { periodoGraficos = +b.getAttribute('data-p'); desenhar(); };
-  });
+  ligarSeletorGraficos(raiz);
 }
 
 function firstNonZero(a) { for (var i = 0; i < a.length; i++) if (a[i]) return i; return 5; }
@@ -751,34 +781,42 @@ function lastNonZero(a) { for (var i = a.length - 1; i >= 0; i--) if (a[i]) retu
 
 // ============================================================== tela: Tags
 
+function itemLocalTag(l) {
+  var detalhe = l.tipo === 'banheiro' ? 'registra a ida ao banheiro' : l.ml + ' ml';
+  return '<li><div class="ic">' + esc(l.icone) + '</div><div class="meio"><div class="t">' + esc(l.nome) + '</div>' +
+    '<div class="d quebra">' + detalhe + ' · ' + (l.tagGravada ? 'tag gravada em ' + dataCurta(diaDe(l.tagGravada)) : 'tag ainda não gravada') + '</div></div>' +
+    '<div style="display:flex;gap:6px"><button class="btn pequeno" data-editar="' + l.id + '">Editar</button>' +
+    '<button class="btn principal pequeno" data-gravar="' + l.id + '">Gravar</button></div></li>';
+}
+
 function telaTags() {
   var s = E.sistema || {};
   var h = '';
   if (!s.nfc) h += '<div class="alerta"><div class="txt">Este celular não tem NFC. Use os botões, o widget ou as notificações para registrar.</div></div>';
   else if (!s.nfcLigado) h += '<div class="alerta"><div class="txt">📡 O NFC está desligado.</div><button class="btn pequeno" id="a-nfc">Ligar</button></div>';
 
-  h += '<div class="cartao"><h2>Locais e tags</h2><div class="sub">Cada local tem uma quantidade padrão. Encostando o celular (desbloqueado) na tag, essa quantidade é registrada na hora.</div>';
-  var ativos = E.locais.filter(function (l) { return l.ativo; });
-  if (!ativos.length) h += '<div class="vazio">Nenhum local cadastrado.</div>';
-  h += '<ul class="lista">';
-  ativos.forEach(function (l) {
-    h += '<li><div class="ic">' + esc(l.icone) + '</div><div class="meio"><div class="t">' + esc(l.nome) + '</div>' +
-      '<div class="d quebra">' + l.ml + ' ml · ' + (l.tagGravada ? 'tag gravada em ' + dataCurta(diaDe(l.tagGravada)) : 'tag ainda não gravada') + '</div></div>' +
-      '<div style="display:flex;gap:6px"><button class="btn pequeno" data-editar="' + l.id + '">Editar</button>' +
-      '<button class="btn principal pequeno" data-gravar="' + l.id + '">Gravar</button></div></li>';
-  });
-  h += '</ul><div class="linha-btn"><button class="btn" id="novo">+ Novo local</button></div></div>';
+  var agua = E.locais.filter(function (l) { return l.ativo && l.tipo !== 'banheiro'; });
+  var ban = E.locais.filter(function (l) { return l.ativo && l.tipo === 'banheiro'; });
 
-  h += '<div class="cartao"><h2>Como gravar uma tag</h2><div class="sub">1. Toque em <b>Gravar</b> no local.<br>' +
+  h += '<div class="cartao"><h2>💧 Locais de água</h2><div class="sub">Cada local tem uma quantidade padrão. Encostando o celular (desbloqueado) na tag, essa quantidade é registrada na hora.</div>';
+  if (!agua.length) h += '<div class="vazio">Nenhum local cadastrado.</div>';
+  h += '<ul class="lista">' + agua.map(itemLocalTag).join('') + '</ul><div class="linha-btn"><button class="btn" id="novo">+ Novo local de água</button></div></div>';
+
+  h += '<div class="cartao"><h2>🚽 Banheiros</h2><div class="sub">Encostando o celular na tag do banheiro, a ida é registrada na hora e aparecem os botões de sintomas, cor e volume.</div>';
+  if (!ban.length) h += '<div class="vazio">Nenhum banheiro cadastrado.</div>';
+  h += '<ul class="lista">' + ban.map(itemLocalTag).join('') + '</ul><div class="linha-btn"><button class="btn" id="novo-ban">+ Novo banheiro</button></div></div>';
+
+  h += '<div class="cartao"><h2>Como gravar uma tag</h2><div class="sub">1. Toque em <b>Gravar</b> no local ou no banheiro.<br>' +
     '2. Encoste a etiqueta no meio da parte de trás do celular e segure parado por 2 segundos.<br>' +
-    '3. Cole a etiqueta no lugar (geladeira, dispensador, mesa do trabalho, garrafa…).<br><br>' +
+    '3. Cole a etiqueta no lugar (geladeira, dispensador, mesa do trabalho, garrafa, porta do banheiro…).<br><br>' +
     'Dá para regravar a mesma etiqueta quantas vezes quiser. Etiquetas coladas em metal podem falhar: prefira plástico, vidro ou madeira.</div></div>';
 
   var raiz = $('#conteudo');
   raiz.innerHTML = h;
   var b;
   if ((b = raiz.querySelector('#a-nfc'))) b.onclick = function () { Android.abrirAjustesNfc(); };
-  raiz.querySelector('#novo').onclick = function () { janelaLocal(null); };
+  raiz.querySelector('#novo').onclick = function () { janelaLocal(null, 'agua'); };
+  raiz.querySelector('#novo-ban').onclick = function () { janelaLocal(null, 'banheiro'); };
   Array.prototype.forEach.call(raiz.querySelectorAll('[data-editar]'), function (x) {
     x.onclick = function () { janelaLocal(local(+x.getAttribute('data-editar'))); };
   });
@@ -787,18 +825,27 @@ function telaTags() {
   });
 }
 
-function janelaLocal(l) {
+var ICONES_BANHEIRO = ['🚽', '🏠', '🏢', '🚻', '🏥', '🏫', '🛒', '🍽️', '⛽', '🏋️'];
+
+function janelaLocal(l, tipoNovo) {
   var novo = !l;
-  l = l || { id: 0, nome: '', ml: 250, icone: '💧' };
-  var html = '<h2>' + (novo ? 'Novo local' : 'Editar local') + '</h2>' +
-    '<label class="campo">Nome</label><input type="text" id="nome" maxlength="40" placeholder="Ex.: Quarto, Academia…" value="' + esc(l.nome) + '">' +
+  var tipo = l ? (l.tipo || 'agua') : (tipoNovo || 'agua');
+  var ehBanheiro = tipo === 'banheiro';
+  l = l || { id: 0, nome: '', ml: 250, icone: ehBanheiro ? '🚽' : '💧' };
+  var lista = ehBanheiro ? ICONES_BANHEIRO : ICONES_LOCAL;
+  var html = '<h2>' + (novo ? (ehBanheiro ? 'Novo banheiro' : 'Novo local') : (ehBanheiro ? 'Editar banheiro' : 'Editar local')) + '</h2>' +
+    '<label class="campo">Nome</label><input type="text" id="nome" maxlength="40" placeholder="' + (ehBanheiro ? 'Ex.: Banheiro da suíte' : 'Ex.: Quarto, Academia…') + '" value="' + esc(l.nome) + '">' +
     '<label class="campo">Ícone</label><div class="chips" id="icones">';
-  var icones = ICONES_LOCAL.indexOf(l.icone) < 0 ? [l.icone].concat(ICONES_LOCAL) : ICONES_LOCAL;
+  var icones = lista.indexOf(l.icone) < 0 ? [l.icone].concat(lista) : lista;
   icones.forEach(function (ic) { html += '<button class="chip emoji' + (ic === l.icone ? ' sel' : '') + '" data-ic="' + esc(ic) + '">' + esc(ic) + '</button>'; });
-  html += '</div><label class="campo">Quantidade padrão (ml)</label><input type="number" id="ml" inputmode="numeric" min="10" max="5000" value="' + l.ml + '">' +
-    '<div class="chips" style="margin-top:8px">';
-  [200, 250, 300, 350, 500, 750, 1000].forEach(function (s) { html += '<button class="chip" data-ml="' + s + '">' + s + '</button>'; });
-  html += '</div><div class="linha-btn">' + (novo ? '<button class="btn" id="cancelar">Cancelar</button>' : '<button class="btn perigo" id="apagar">Apagar</button>') +
+  html += '</div>';
+  if (!ehBanheiro) {
+    html += '<label class="campo">Quantidade padrão (ml)</label><input type="number" id="ml" inputmode="numeric" min="10" max="5000" value="' + l.ml + '">' +
+      '<div class="chips" style="margin-top:8px">';
+    [200, 250, 300, 350, 500, 750, 1000].forEach(function (s) { html += '<button class="chip" data-ml="' + s + '">' + s + '</button>'; });
+    html += '</div>';
+  }
+  html += '<div class="linha-btn">' + (novo ? '<button class="btn" id="cancelar">Cancelar</button>' : '<button class="btn perigo" id="apagar">Apagar</button>') +
     '<button class="btn principal" id="salvar">Salvar</button></div>';
   var j = abrirJanela(html);
   var icone = l.icone;
@@ -815,15 +862,15 @@ function janelaLocal(l) {
   if (c) c.onclick = fecharJanela;
   var a = j.querySelector('#apagar');
   if (a) a.onclick = function () {
-    confirmar('Apagar “' + l.nome + '”?', 'A tag deste local deixa de registrar. O histórico continua com o nome dele.', 'Apagar', function () {
+    confirmar('Apagar “' + l.nome + '”?', 'A tag deste ' + (ehBanheiro ? 'banheiro' : 'local') + ' deixa de registrar. O histórico continua com o nome dele.', 'Apagar', function () {
       var r = chamar('apagarLocal', String(l.id));
-      if (r && !r.erro) { carregar(); desenhar(); aviso('Local apagado.'); }
+      if (r && !r.erro) { carregar(); desenhar(); aviso(ehBanheiro ? 'Banheiro apagado.' : 'Local apagado.'); }
     }, true);
   };
   j.querySelector('#salvar').onclick = function () {
-    var dados = { id: l.id, nome: j.querySelector('#nome').value.trim(), ml: parseInt(j.querySelector('#ml').value, 10) || 0, icone: icone };
-    if (!dados.nome) { aviso('Dê um nome ao local.'); return; }
-    if (!(dados.ml >= 10 && dados.ml <= 5000)) { aviso('Quantidade deve ficar entre 10 e 5000 ml.'); return; }
+    var dados = { id: l.id, tipo: tipo, nome: j.querySelector('#nome').value.trim(), ml: ehBanheiro ? 0 : (parseInt(j.querySelector('#ml').value, 10) || 0), icone: icone };
+    if (!dados.nome) { aviso('Dê um nome.'); return; }
+    if (!ehBanheiro && !(dados.ml >= 10 && dados.ml <= 5000)) { aviso('Quantidade deve ficar entre 10 e 5000 ml.'); return; }
     var r = chamar('salvarLocal', JSON.stringify(dados));
     if (!r || r.erro) return;
     fecharJanela();
@@ -831,8 +878,8 @@ function janelaLocal(l) {
     desenhar();
     if (novo) {
       var criado = local(r.id);
-      aviso('Local criado.', criado ? [{ texto: 'Gravar a tag', fn: function () { gravarTag(criado); } }] : null);
-    } else aviso('Local salvo.');
+      aviso(ehBanheiro ? 'Banheiro criado.' : 'Local criado.', criado ? [{ texto: 'Gravar a tag', fn: function () { gravarTag(criado); } }] : null);
+    } else aviso('Salvo.');
   };
 }
 
@@ -864,7 +911,8 @@ window.__tagGravada = function (ok, msg, continua) {
     if (aba === 'tags') desenhar();
     var j = abrirJanela('<div class="festa"><div class="grande-emoji">✅</div><h2>Tag gravada!</h2>' +
       '<p class="sub">Agora é só colar a etiqueta em <b>' + esc(l ? l.nome : msg) + '</b>. Cada vez que encostar o celular nela, ' +
-      (l ? l.ml + ' ml' : 'a quantidade padrão') + ' serão registrados.</p><div class="linha-btn"><button class="btn principal" id="ok">OK</button></div></div>');
+      (l && l.tipo === 'banheiro' ? 'a ida ao banheiro será registrada' : (l ? l.ml + ' ml' : 'a quantidade padrão') + ' serão registrados') +
+      '.</p><div class="linha-btn"><button class="btn principal" id="ok">OK</button></div></div>');
     j.querySelector('#ok').onclick = fecharJanela;
     return;
   }
@@ -905,6 +953,12 @@ function telaAjustes() {
     '<label class="campo">Botões da tela Hoje (ml)</label><div class="duas"><input type="number" id="app1" value="' + bApp[0] + '"><input type="number" id="app2" value="' + bApp[1] + '"></div>' +
     '<label class="campo">Botões do widget (ml)</label><div class="duas"><input type="number" id="wid1" value="' + bWid[0] + '"><input type="number" id="wid2" value="' + bWid[1] + '"></div>' +
     '<div class="pequeno" style="margin-top:8px">Para pôr o widget na tela do celular: toque e segure num espaço vazio da tela inicial › Widgets › Minha Água.</div></div>';
+
+  h += '<div class="cartao" id="saude"><h2>🩺 Saúde</h2>' +
+    '<label class="campo">Seu nome (sai no relatório)</label><input type="text" id="nome-pessoa" maxlength="60" value="' + esc(a.nome) + '">' +
+    '<label class="campo">Orientação do médico</label><textarea id="orientacao" maxlength="1500" rows="4" placeholder="Ex.: beber 3 L por dia; evitar líquidos depois das 20h…">' + esc(a.orientacao_medico) + '</textarea>' +
+    '<div class="pequeno">Entra no relatório. Se o médico passar uma meta de água, ponha também em “Usar meta manual”, acima.</div>' +
+    '<div class="linha-btn"><button class="btn" id="aj-relatorio">📄 Relatório (PDF)</button><button class="btn" id="aj-diario">📋 Diário de 3 dias</button></div></div>';
 
   h += '<div class="linha-btn" style="margin:-2px 0 14px"><button class="btn principal" id="salvar">Salvar ajustes</button></div>';
 
@@ -954,7 +1008,9 @@ function telaAjustes() {
       lembretes: raiz.querySelector('#lembretes').checked ? '1' : '0',
       copo_lembrete: v('copo'),
       botoes_app: v('app1') + ',' + v('app2'),
-      botoes_widget: v('wid1') + ',' + v('wid2')
+      botoes_widget: v('wid1') + ',' + v('wid2'),
+      nome: v('nome-pessoa'),
+      orientacao_medico: raiz.querySelector('#orientacao').value.trim()
     };
     var r = chamar('salvarAjustes', JSON.stringify(dados));
     if (!r || r.erro) return;
@@ -967,6 +1023,8 @@ function telaAjustes() {
     li.onclick = function () { janelaBebida(bebida(li.getAttribute('data-beb'))); };
   });
   raiz.querySelector('#nova-beb').onclick = function () { janelaBebida(null); };
+  raiz.querySelector('#aj-relatorio').onclick = janelaRelatorio;
+  raiz.querySelector('#aj-diario').onclick = perguntarDiario;
   raiz.querySelector('#salvar-copia').onclick = salvarCopia;
   raiz.querySelector('#restaurar').onclick = function () { Android.escolherCopia(); };
   var b;
@@ -1018,6 +1076,708 @@ function janelaBebida(b) {
     desenhar();
     aviso('Bebida salva.');
   };
+}
+
+// ============================================================== banheiro, crises e diário miccional
+
+var CORES_URINA = ['#F4F6EC', '#F3ECA0', '#EDD54E', '#DDAA2A', '#B97A16'];
+var NOMES_COR = ['quase transparente', 'amarelo-claro', 'amarelo', 'amarelo-escuro', 'âmbar'];
+var SINTOMAS = [['urgencia', '⚡', 'Urgência'], ['jato', '💧', 'Jato fraco/esforço'], ['ardor', '🔥', 'Ardor/dor'], ['sangue', '🩸', 'Sangue']];
+var TIPOS_CRISE = [['colica', '😣', 'Cólica / dor'], ['calculo', '🪨', 'Cálculo expelido'], ['sangue', '🩸', 'Sangue na urina'], ['ps', '🏥', 'Pronto-socorro'], ['outro', '⚠️', 'Outro']];
+var graficoTipo = 'agua';
+
+function nomeCrise(tipo) {
+  for (var i = 0; i < TIPOS_CRISE.length; i++) if (TIPOS_CRISE[i][0] === tipo) return TIPOS_CRISE[i][1] + ' ' + TIPOS_CRISE[i][2];
+  return '⚠️ Crise';
+}
+
+function banheiros(incluirId) {
+  return E.locais.filter(function (l) { return l.tipo === 'banheiro' && (l.ativo || l.id === incluirId); });
+}
+
+function contarIdas(idas) {
+  var n = { total: idas.length, noite: 0, volume: 0, medidas: 0 };
+  idas.forEach(function (i) {
+    if (i.noturna) n.noite++;
+    if (i.volume > 0) { n.volume += i.volume; n.medidas++; }
+  });
+  return n;
+}
+
+function textoIdas(n) {
+  return n.total + (n.total === 1 ? ' ida' : ' idas') + (n.noite ? ' · 🌙 ' + n.noite + ' à noite' : '');
+}
+
+function sintomasTexto(i) {
+  return SINTOMAS.filter(function (s) { return i[s[0]]; }).map(function (s) { return s[1] + ' ' + s[2]; });
+}
+
+function bolinhaCor(cor) {
+  return cor ? '<span class="bolinha" style="background:' + CORES_URINA[cor - 1] + '"></span>' : '';
+}
+
+/** Minuto do dia (0 a 1439). */
+function minutoDoDia(ms) { var d = new Date(ms); return d.getHours() * 60 + d.getMinutes(); }
+
+function minutosAjuste(hhmm) { var p = String(hhmm || '00:00').split(':'); return (+p[0]) * 60 + (+p[1]); }
+
+/** Noite de uma ida noturna, pela data da manhã em que ela termina. */
+function manhaDaNoite(ms) {
+  return minutoDoDia(ms) < minutosAjuste(E.ajustes.acordar) ? diaDe(ms) : somarDias(diaDe(ms), 1);
+}
+
+// ---------------------------------------------- itens da linha do tempo
+
+function itemIda(i) {
+  var l = i.local ? local(i.local) : null;
+  var d = [hora(i.quando)];
+  if (i.noturna) d.push('🌙 noturna');
+  if (l) d.push(l.nome);
+  else if (i.origem === 'widget') d.push('widget');
+  if (i.cor) d.push('cor ' + NOMES_COR[i.cor - 1]);
+  var s = sintomasTexto(i);
+  if (s.length) d.push(s.join(', '));
+  if (i.nota) d.push(i.nota);
+  return '<li class="toque" data-k="i' + i.id + '"><div class="ic">🚽</div><div class="meio"><div class="t">Banheiro ' + bolinhaCor(i.cor) + '</div>' +
+    '<div class="d">' + esc(d.join(' · ')) + '</div></div><div class="dir fora">' + (i.volume ? i.volume + ' ml' : '') + '</div></li>';
+}
+
+function itemCrise(c) {
+  var d = [hora(c.quando)];
+  if (c.dor >= 0) d.push('dor ' + c.dor + '/10');
+  if (c.nota) d.push(c.nota);
+  if (c.prova) d.push(c.provaTipo === 'video' ? '🎥 vídeo' : '📷 foto');
+  return '<li class="toque crise" data-k="c' + c.id + '"><div class="ic">⚠️</div><div class="meio"><div class="t">' + esc(nomeCrise(c.tipo)) + '</div>' +
+    '<div class="d">' + esc(d.join(' · ')) + '</div></div></li>';
+}
+
+/** Bebidas, idas ao banheiro e crises do dia, juntas, da mais recente para a mais antiga. */
+function linhaDoTempo(regs, idas, crises) {
+  var itens = [];
+  regs.forEach(function (r) { itens.push({ q: r.quando, h: itemRegistro(r) }); });
+  idas.forEach(function (i) { itens.push({ q: i.quando, h: itemIda(i) }); });
+  crises.forEach(function (c) { itens.push({ q: c.quando, h: itemCrise(c) }); });
+  itens.sort(function (a, b) { return b.q - a.q; });
+  return itens.map(function (x) { return x.h; }).join('');
+}
+
+function ligarLinhaDoTempo(raiz, regs, idas, crises) {
+  ligarItens(raiz, regs);
+  Array.prototype.forEach.call(raiz.querySelectorAll('li[data-k]'), function (li) {
+    li.onclick = function () {
+      var k = li.getAttribute('data-k'), id = +k.substr(1), lista = k.charAt(0) === 'i' ? idas : crises;
+      for (var x = 0; x < lista.length; x++) {
+        if (lista[x].id === id) {
+          if (k.charAt(0) === 'i') janelaIda(lista[x]); else janelaCrise(lista[x]);
+          return;
+        }
+      }
+    };
+  });
+}
+
+// ---------------------------------------------- tela Hoje: cartão do banheiro
+
+function cartaoBanheiroHoje() {
+  var n = contarIdas(E.idas);
+  var ultima = E.idas.length ? hora(E.idas[E.idas.length - 1].quando) : null;
+  var diarioLivre = !(E.diario && E.diario.existe && !E.diario.concluido);
+  return '<div class="cartao"><h2>🚽 Banheiro</h2><div class="banheiro-linha"><div class="banheiro-info">' +
+    '<b class="num">' + n.total + '</b> ' + (n.total === 1 ? 'ida hoje' : 'idas hoje') +
+    (n.noite ? '<br><span class="sub">🌙 ' + n.noite + ' à noite</span>' : '') +
+    (ultima ? '<br><span class="pequeno">Última às ' + ultima + '</span>' : '') +
+    (n.medidas ? '<br><span class="pequeno">Urina medida: ' + n.volume + ' ml em ' + n.medidas + (n.medidas === 1 ? ' ida' : ' idas') + '</span>' : '') +
+    '</div><button class="btn principal ida-mais" id="ida-mais">🚽 +1</button></div>' +
+    '<div class="linha-btn"><button class="btn" id="crise">⚠️ Registrar crise</button>' +
+    (diarioLivre ? '<button class="btn" id="diario">📋 Diário de 3 dias</button>' : '') + '</div></div>';
+}
+
+function ligarBanheiroHoje(raiz) {
+  var b;
+  if ((b = raiz.querySelector('#ida-mais'))) b.onclick = registrarIdaApp;
+  if ((b = raiz.querySelector('#crise'))) b.onclick = function () { janelaCrise(null); };
+  if ((b = raiz.querySelector('#diario'))) b.onclick = perguntarDiario;
+}
+
+function registrarIdaApp() {
+  var r = chamar('registrarIda', JSON.stringify({}));
+  if (!r || r.erro) return;
+  vibrar(30);
+  carregar();
+  desenhar();
+  var ida = null;
+  E.idas.forEach(function (i) { if (i.id === r.id) ida = i; });
+  if (ida) janelaIda(ida, { recemCriada: true });
+}
+
+// ---------------------------------------------- diário miccional de 3 dias
+
+function textoInicioDiario() {
+  var acordar = E.ajustes.acordar;
+  return (minutoDoDia(Date.now()) < minutosAjuste(acordar) ? 'hoje' : 'amanhã') + ' às ' + acordar;
+}
+
+function perguntarDiario() {
+  if (E.diario && E.diario.existe && !E.diario.concluido) { aviso('Já há um diário miccional em andamento.'); return; }
+  confirmar('Começar o diário miccional?',
+    'Começa ' + textoInicioDiario() + ' (seu horário de acordar) e dura 3 dias. Em cada ida ao banheiro, meça e anote o volume (ml) com um copo medidor. ' +
+    'Anote também tudo o que beber. No fim, o app oferece o relatório para o médico.', 'Começar', function () {
+      var r = chamar('iniciarDiario');
+      if (r && !r.erro) { carregar(); desenhar(); aviso('Diário marcado: começa ' + textoInicioDiario() + '.'); }
+    });
+}
+
+function alertaDiario() {
+  var d = E.diario;
+  if (!d || !d.existe) return '';
+  if (d.pendente) {
+    return '<div class="alerta azul"><div class="txt">📋 O diário miccional começa ' + (diaDe(d.inicio) === E.hoje ? 'hoje' : 'amanhã') + ' às ' + hora(d.inicio) + '.</div>' +
+      '<button class="btn pequeno" id="diario-cancelar">Cancelar</button></div>';
+  }
+  if (d.ativo) {
+    return '<div class="alerta azul"><div class="txt">📋 <b>Diário miccional: dia ' + d.dia + ' de 3.</b> Anote o volume de cada ida e tudo o que beber.</div>' +
+      '<button class="btn pequeno" id="diario-cancelar">Encerrar</button></div>';
+  }
+  return '<div class="alerta azul"><div class="txt">✅ Diário miccional concluído.</div>' +
+    '<button class="btn principal pequeno" id="diario-relatorio">Relatório</button><button class="btn pequeno" id="diario-fechar">Fechar</button></div>';
+}
+
+function ligarAlertaDiario(raiz) {
+  var b;
+  if ((b = raiz.querySelector('#diario-cancelar'))) b.onclick = function () {
+    confirmar('Encerrar o diário miccional?', 'Os registros feitos continuam guardados; só a marcação dos 3 dias é encerrada.', 'Encerrar', function () {
+      var r = chamar('cancelarDiario');
+      if (r && !r.erro) { carregar(); desenhar(); }
+    }, true);
+  };
+  if ((b = raiz.querySelector('#diario-relatorio'))) b.onclick = janelaRelatorio;
+  if ((b = raiz.querySelector('#diario-fechar'))) b.onclick = function () {
+    var r = chamar('cancelarDiario');
+    if (r && !r.erro) { carregar(); desenhar(); }
+  };
+}
+
+// ---------------------------------------------- janela de uma ida ao banheiro
+
+/** Ida existente (editar) ou nova (opcoes.dia = adicionar em outro dia). */
+function janelaIda(ida, opcoes) {
+  opcoes = opcoes || {};
+  var novo = !ida || !ida.id;
+  var agora = Date.now();
+  var x = {
+    id: novo ? 0 : ida.id,
+    quando: (ida && ida.quando) || 0,
+    local: (ida && ida.local) || 0,
+    cor: (ida && ida.cor) || 0,
+    volume: (ida && ida.volume) || 0,
+    nota: (ida && ida.nota) || ''
+  };
+  SINTOMAS.forEach(function (s) { x[s[0]] = !!(ida && ida[s[0]]); });
+  if (!x.quando) {
+    if (opcoes.dia && opcoes.dia !== diaDe(agora)) { var d0 = dataDe(opcoes.dia); d0.setHours(12, 0, 0, 0); x.quando = d0.getTime(); }
+    else x.quando = agora;
+  }
+  var diario = E.diario && E.diario.existe && x.quando >= E.diario.inicio && x.quando < E.diario.fim;
+
+  var html = '<h2>🚽 ' + (opcoes.recemCriada ? 'Ida registrada' : 'Ida ao banheiro') + '</h2>';
+  if (opcoes.recemCriada) html += '<p class="sub">Já está anotada. Se quiser, acrescente os detalhes.</p>';
+  if (diario) html += '<div class="alerta azul"><div class="txt">📋 Diário miccional: anote o volume desta ida.</div></div>';
+  html += '<label class="campo">Sintomas (toque para marcar)</label><div class="chips" id="sintomas">';
+  SINTOMAS.forEach(function (s) {
+    html += '<button class="chip mini' + (x[s[0]] ? ' sel' : '') + '" data-s="' + s[0] + '">' + s[1] + ' ' + s[2] + '</button>';
+  });
+  html += '</div><label class="campo">Cor da urina</label><div class="cores" id="cores">';
+  CORES_URINA.forEach(function (c, i) {
+    html += '<button class="cor' + (x.cor === i + 1 ? ' sel' : '') + '" data-c="' + (i + 1) + '" style="background:' + c + '" aria-label="' + NOMES_COR[i] + '"></button>';
+  });
+  html += '</div><div class="pequeno" id="nome-cor">' + (x.cor ? NOMES_COR[x.cor - 1] : 'não informada') + '</div>' +
+    '<label class="campo">Volume (ml)' + (diario ? ' — anote!' : ', opcional') + '</label>' +
+    '<input type="number" id="volume" inputmode="numeric" min="1" max="3000" placeholder="Ex.: 300" value="' + (x.volume || '') + '">' +
+    '<div class="duas"><div><label class="campo">Dia</label><input type="date" id="dia" max="' + diaDe(agora) + '" value="' + diaDe(x.quando) + '"></div>' +
+    '<div><label class="campo">Hora</label><input type="time" id="hora" value="' + hora(x.quando) + '"></div></div>' +
+    '<label class="campo">Banheiro</label><div class="chips" id="banheiros"></div>' +
+    '<label class="campo">Nota (opcional)</label><input type="text" id="nota" maxlength="200" value="' + esc(x.nota) + '">' +
+    '<div class="linha-btn">' + (novo ? '<button class="btn" id="cancelar">Cancelar</button>' : '<button class="btn perigo" id="apagar">Apagar</button>') +
+    '<button class="btn principal" id="salvar">Salvar</button></div>';
+  var j = abrirJanela(html);
+
+  Array.prototype.forEach.call(j.querySelectorAll('[data-s]'), function (b) {
+    b.onclick = function () {
+      var k = b.getAttribute('data-s');
+      x[k] = !x[k];
+      b.classList.toggle('sel', x[k]);
+    };
+  });
+  Array.prototype.forEach.call(j.querySelectorAll('[data-c]'), function (b) {
+    b.onclick = function () {
+      var c = +b.getAttribute('data-c');
+      x.cor = x.cor === c ? 0 : c;
+      Array.prototype.forEach.call(j.querySelectorAll('[data-c]'), function (y) { y.classList.toggle('sel', +y.getAttribute('data-c') === x.cor); });
+      j.querySelector('#nome-cor').textContent = x.cor ? NOMES_COR[x.cor - 1] : 'não informada';
+    };
+  });
+  function desenharBanheiros() {
+    var h = '<button class="chip mini' + (x.local ? '' : ' sel') + '" data-b="0">Sem local</button>';
+    banheiros(x.local).forEach(function (l) {
+      h += '<button class="chip mini' + (l.id === x.local ? ' sel' : '') + '" data-b="' + l.id + '">' + esc(l.icone + ' ' + l.nome) + '</button>';
+    });
+    var caixa = j.querySelector('#banheiros');
+    caixa.innerHTML = h;
+    Array.prototype.forEach.call(caixa.querySelectorAll('[data-b]'), function (b) {
+      b.onclick = function () { x.local = +b.getAttribute('data-b'); desenharBanheiros(); };
+    });
+  }
+  desenharBanheiros();
+  if (diario && !x.volume) setTimeout(function () { var v = j.querySelector('#volume'); if (v) v.scrollIntoView({ block: 'center' }); }, 200);
+
+  var c = j.querySelector('#cancelar');
+  if (c) c.onclick = fecharJanela;
+  var a = j.querySelector('#apagar');
+  if (a) a.onclick = function () {
+    confirmar('Apagar esta ida ao banheiro?', 'Das ' + hora(x.quando) + '. Isso não pode ser desfeito.', 'Apagar', function () {
+      var r = chamar('apagarIda', String(x.id));
+      if (r && !r.erro) { carregar(); desenhar(); aviso('Ida apagada.'); }
+    }, true);
+  };
+  j.querySelector('#salvar').onclick = function () {
+    var txtVol = j.querySelector('#volume').value.trim();
+    var volume = txtVol === '' ? 0 : parseInt(txtVol, 10);
+    if (txtVol !== '' && !(volume >= 1 && volume <= 3000)) { aviso('O volume deve ficar entre 1 e 3000 ml (ou vazio).'); return; }
+    var dia = j.querySelector('#dia').value, hh = j.querySelector('#hora').value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dia) || !/^\d{2}:\d{2}/.test(hh)) { aviso('Confira o dia e a hora.'); return; }
+    var quando;
+    if (dia === diaDe(x.quando) && hh.substr(0, 5) === hora(x.quando)) quando = x.quando;
+    else { var d = dataDe(dia); d.setHours(+hh.substr(0, 2), +hh.substr(3, 2), 0, 0); quando = d.getTime(); }
+    if (quando > Date.now() + 60000) { aviso('O horário não pode ficar no futuro.'); return; }
+    var dados = { cor: x.cor, volume: volume, nota: j.querySelector('#nota').value.trim(), quando: quando, local: x.local };
+    SINTOMAS.forEach(function (s) { dados[s[0]] = x[s[0]]; });
+    var id = x.id;
+    if (novo) {
+      var r = chamar('registrarIda', JSON.stringify({ local: x.local, quando: quando }));
+      if (!r || r.erro) return;
+      id = r.id;
+    }
+    dados.id = id;
+    var res = chamar('editarIda', JSON.stringify(dados));
+    if (!res || res.erro) return;
+    vibrar(25);
+    fecharJanela();
+    carregar();
+    if (aba === 'historico') diaHistorico = dia;
+    desenhar();
+    aviso(novo ? 'Ida ao banheiro registrada.' : 'Ida ao banheiro salva.');
+  };
+}
+
+// ---------------------------------------------- janela de uma crise do cálculo
+
+function janelaCrise(crise, opcoes) {
+  opcoes = opcoes || {};
+  var novo = !crise || !crise.id;
+  var agora = Date.now();
+  var x = {
+    id: novo ? 0 : crise.id,
+    tipo: (crise && crise.tipo) || '',
+    dor: crise ? crise.dor : -1,
+    quando: (crise && crise.quando) || 0,
+    nota: (crise && crise.nota) || ''
+  };
+  var foto = crise && crise.prova ? { nome: crise.prova, tipo: crise.provaTipo, origem: crise.provaOrigem } : null;
+  if (!x.quando) {
+    if (opcoes.dia && opcoes.dia !== diaDe(agora)) { var d0 = dataDe(opcoes.dia); d0.setHours(12, 0, 0, 0); x.quando = d0.getTime(); }
+    else x.quando = agora;
+  }
+  var html = '<h2>⚠️ ' + (novo ? 'Registrar crise' : 'Crise') + '</h2>' +
+    '<label class="campo">O que aconteceu</label><div class="chips" id="tipos">';
+  TIPOS_CRISE.forEach(function (t) {
+    html += '<button class="chip mini' + (t[0] === x.tipo ? ' sel' : '') + '" data-t="' + t[0] + '">' + t[1] + ' ' + t[2] + '</button>';
+  });
+  html += '</div><label class="campo">Intensidade da dor (0 a 10)</label><div class="chips" id="dores">';
+  for (var i = 0; i <= 10; i++) html += '<button class="chip mini dor' + (x.dor === i ? ' sel' : '') + '" data-d="' + i + '">' + i + '</button>';
+  html += '<button class="chip mini' + (x.dor < 0 ? ' sel' : '') + '" data-d="-1">sem dor / não sei</button></div>' +
+    '<div class="duas"><div><label class="campo">Dia</label><input type="date" id="dia" max="' + diaDe(agora) + '" value="' + diaDe(x.quando) + '"></div>' +
+    '<div><label class="campo">Hora</label><input type="time" id="hora" value="' + hora(x.quando) + '"></div></div>' +
+    '<label class="campo">Nota (opcional)</label><input type="text" id="nota" maxlength="500" placeholder="Ex.: dor do lado direito, tomei remédio…" value="' + esc(x.nota) + '">' +
+    '<label class="campo">Foto (opcional)</label><div id="foto"></div>' +
+    '<div class="linha-btn">' + (novo ? '<button class="btn" id="cancelar">Cancelar</button>' : '<button class="btn perigo" id="apagar">Apagar</button>') +
+    '<button class="btn principal" id="salvar">Salvar</button></div>';
+  var j = abrirJanela(html);
+
+  Array.prototype.forEach.call(j.querySelectorAll('[data-t]'), function (b) {
+    b.onclick = function () {
+      x.tipo = b.getAttribute('data-t');
+      Array.prototype.forEach.call(j.querySelectorAll('[data-t]'), function (y) { y.classList.toggle('sel', y === b); });
+    };
+  });
+  Array.prototype.forEach.call(j.querySelectorAll('[data-d]'), function (b) {
+    b.onclick = function () {
+      x.dor = +b.getAttribute('data-d');
+      Array.prototype.forEach.call(j.querySelectorAll('[data-d]'), function (y) { y.classList.toggle('sel', y === b); });
+    };
+  });
+
+  var esperando = '';
+  function desenharFoto() {
+    var caixa = j.querySelector('#foto');
+    if (!caixa) return;
+    var h;
+    if (esperando) h = '<div class="caixa pequeno">⏳ ' + esc(esperando) + '</div>';
+    else if (foto) {
+      h = '<div class="prova">' + (foto.tipo === 'foto'
+        ? '<img class="miniatura" src="file://' + esc(E.sistema.pastaProvas + '/' + foto.nome) + '" onerror="this.outerHTML=\'<div class=&quot;miniatura&quot;>📷</div>\'">'
+        : '<div class="miniatura">🎥</div>') +
+        '<div class="info"><b>' + (foto.tipo === 'foto' ? '📷 Foto' : '🎥 Vídeo') + '</b>' +
+        '<div class="chips" style="margin-top:6px"><button class="chip mini" id="ver-foto">Ver</button><button class="chip mini perigo" id="tirar-foto">Remover</button></div></div></div>';
+    } else {
+      h = '<div class="chips"><button class="chip mini" data-f="foto">📷 Tirar foto</button><button class="chip mini" data-f="galeria">🖼️ Da galeria</button></div>' +
+        '<div class="pequeno" style="margin-top:6px">Por exemplo, do cálculo expelido, para mostrar ao médico.</div>';
+    }
+    caixa.innerHTML = h;
+    Array.prototype.forEach.call(caixa.querySelectorAll('[data-f]'), function (b) {
+      b.onclick = function () {
+        var qual = b.getAttribute('data-f');
+        esperando = qual === 'galeria' ? 'Escolha a foto…' : 'Tirando a foto…';
+        desenharFoto();
+        receptorProva = function (json, erro) {
+          esperando = '';
+          receptorProva = null;
+          if (json) foto = JSON.parse(json);
+          else if (erro) aviso(erro, null, 6000);
+          desenharFoto();
+        };
+        if (qual === 'galeria') Android.provaGaleria(); else Android.provaCamera('foto');
+      };
+    });
+    var y;
+    if ((y = caixa.querySelector('#ver-foto'))) y.onclick = function () { Android.abrirProva(foto.nome); };
+    if ((y = caixa.querySelector('#tirar-foto'))) y.onclick = function () { foto = null; desenharFoto(); };
+  }
+  desenharFoto();
+
+  var c = j.querySelector('#cancelar');
+  if (c) c.onclick = fecharJanela;
+  var a = j.querySelector('#apagar');
+  if (a) a.onclick = function () {
+    confirmar('Apagar esta crise?', 'O registro e a foto dele serão apagados. Isso não pode ser desfeito.', 'Apagar', function () {
+      var r = chamar('apagarCrise', String(x.id));
+      if (r && !r.erro) { carregar(); desenhar(); aviso('Crise apagada.'); }
+    }, true);
+  };
+  j.querySelector('#salvar').onclick = function () {
+    if (!x.tipo) { aviso('Escolha o que aconteceu.'); return; }
+    if (esperando) { aviso('Espere a foto terminar de chegar.'); return; }
+    var dia = j.querySelector('#dia').value, hh = j.querySelector('#hora').value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dia) || !/^\d{2}:\d{2}/.test(hh)) { aviso('Confira o dia e a hora.'); return; }
+    var quando;
+    if (dia === diaDe(x.quando) && hh.substr(0, 5) === hora(x.quando)) quando = x.quando;
+    else { var d = dataDe(dia); d.setHours(+hh.substr(0, 2), +hh.substr(3, 2), 0, 0); quando = d.getTime(); }
+    if (quando > Date.now() + 60000) { aviso('O horário não pode ficar no futuro.'); return; }
+    var dados = { id: x.id, tipo: x.tipo, dor: x.dor, quando: quando, nota: j.querySelector('#nota').value.trim() };
+    if (foto) { dados.prova = foto.nome; dados.provaTipo = foto.tipo; dados.provaOrigem = foto.origem; }
+    var r = chamar('salvarCrise', JSON.stringify(dados));
+    if (!r || r.erro) return;
+    vibrar(25);
+    fecharJanela();
+    carregar();
+    if (aba === 'historico') diaHistorico = dia;
+    desenhar();
+    aviso('Crise registrada.');
+  };
+}
+
+// ---------------------------------------------- gráficos do banheiro
+
+/** Barras empilhadas (a por baixo, b por cima), com rótulos. */
+function barrasEmpilhadas(dias, a, b, corA, corB, altura) {
+  var max = 1;
+  dias.forEach(function (d, i) { max = Math.max(max, a[i] + (b ? b[i] : 0)); });
+  var h = '<div class="barras" style="height:' + (altura || 140) + 'px">';
+  dias.forEach(function (d, i) {
+    h += '<div class="col" title="' + (a[i] + (b ? b[i] : 0)) + '">' +
+      (b && b[i] ? '<i style="height:' + (b[i] / max * 100).toFixed(1) + '%;background:' + corB + ';border-radius:4px 4px 0 0"></i>' : '') +
+      '<i style="height:' + (a[i] / max * 100).toFixed(1) + '%;background:' + corA + ';border-radius:' + (b && b[i] ? '0' : '4px 4px 0 0') + '"></i></div>';
+  });
+  h += '</div><div class="rotulos">';
+  var n = dias.length;
+  dias.forEach(function (d, i) {
+    var dd = dataDe(d);
+    var txt = n <= 7 ? SEMANA_CURTA[dd.getDay()] : (i % 5 === 0 || i === n - 1 ? dd.getDate() + '/' + (dd.getMonth() + 1) : '');
+    h += '<span>' + txt + '</span>';
+  });
+  return h + '</div>';
+}
+
+/** Junta os dados de um período, dia a dia (usado nos gráficos e no relatório). */
+function resumirPeriodo(p) {
+  var dias = p.dias.map(function (d) { return d.dia; });
+  var porDia = {};
+  p.dias.forEach(function (d) {
+    porDia[d.dia] = { meta: d.meta, agua: 0, outras: 0, idasDia: 0, idasNoite: 0, noitesPorManha: 0, volume: 0, medidas: 0, sintomas: {}, crises: [] };
+  });
+  var porHora = [];
+  for (var i = 0; i < 24; i++) porHora.push(0);
+  var sint = { urgencia: 0, jato: 0, ardor: 0, sangue: 0 };
+  var outrasPorBebida = {};
+  p.registros.forEach(function (r) {
+    var x = porDia[diaDe(r.quando)];
+    if (!x) return;
+    if (r.contaMeta) x.agua += r.ml;
+    else {
+      x.outras += r.ml;
+      var o = outrasPorBebida[r.bebida] || (outrasPorBebida[r.bebida] = { n: 0, ml: 0 });
+      o.n++; o.ml += r.ml;
+    }
+  });
+  p.idas.forEach(function (ida) {
+    var x = porDia[diaDe(ida.quando)];
+    if (x) {
+      if (ida.noturna) x.idasNoite++; else x.idasDia++;
+      if (ida.volume > 0) { x.volume += ida.volume; x.medidas++; }
+      SINTOMAS.forEach(function (s) { if (ida[s[0]]) { x.sintomas[s[0]] = (x.sintomas[s[0]] || 0) + 1; sint[s[0]]++; } });
+    }
+    porHora[new Date(ida.quando).getHours()]++;
+    if (ida.noturna) {
+      var m = porDia[manhaDaNoite(ida.quando)];
+      if (m) m.noitesPorManha++;
+    }
+  });
+  p.crises.forEach(function (c) { var x = porDia[diaDe(c.quando)]; if (x) x.crises.push(c); });
+  return { dias: dias, porDia: porDia, porHora: porHora, sintomas: sint, outrasPorBebida: outrasPorBebida };
+}
+
+function telaGraficosBanheiro() {
+  var n = periodoGraficos;
+  var p = chamar('periodo', somarDias(E.hoje, -(n - 1)), E.hoje);
+  if (!p || p.erro) return;
+  var R = resumirPeriodo(p);
+  var fechados = R.dias.filter(function (d) { return d < E.hoje; });
+  var base = fechados.length ? fechados : R.dias;
+  var somaIdas = 0, somaNoites = 0;
+  base.forEach(function (d) { somaIdas += R.porDia[d].idasDia + R.porDia[d].idasNoite; });
+  R.dias.forEach(function (d) { somaNoites += R.porDia[d].noitesPorManha; });
+  var comMedicao = R.dias.filter(function (d) { return R.porDia[d].medidas > 0; });
+
+  var h = seletorGraficos();
+  h += '<div class="cartao"><div class="numeros">' +
+    '<div><b>' + (somaIdas / base.length).toFixed(1).replace('.', ',') + '</b><span>idas por dia (média)</span></div>' +
+    '<div><b>' + (somaNoites / R.dias.length).toFixed(1).replace('.', ',') + '</b><span>idas por noite (média)</span></div>' +
+    '<div><b>' + p.crises.length + '</b><span>' + (p.crises.length === 1 ? 'crise' : 'crises') + ' no período</span></div></div></div>';
+
+  h += '<div class="cartao"><h2>Idas por dia</h2>' +
+    barrasEmpilhadas(R.dias, R.dias.map(function (d) { return R.porDia[d].idasDia; }), R.dias.map(function (d) { return R.porDia[d].idasNoite; }), '#0B6FB8', '#7B5EA7') +
+    '<div class="legenda"><span><i style="background:#0B6FB8"></i>de dia</span><span><i style="background:#7B5EA7"></i>à noite (' + esc(E.ajustes.dormir) + '–' + esc(E.ajustes.acordar) + ')</span></div></div>';
+
+  h += '<div class="cartao"><h2>Idas por noite</h2><div class="sub">Cada barra é a noite que terminou naquela manhã.</div>' +
+    barrasEmpilhadas(R.dias, R.dias.map(function (d) { return R.porDia[d].noitesPorManha; }), null, '#7B5EA7', null, 110) + '</div>';
+
+  var ini_h = Math.min(5, firstNonZero(R.porHora)), fim_h = Math.max(22, lastNonZero(R.porHora));
+  var maxH = Math.max.apply(null, R.porHora) || 1;
+  h += '<div class="cartao"><h2>Idas por horário</h2><div class="barras" style="height:110px">';
+  for (var hh = ini_h; hh <= fim_h; hh++) h += '<div class="col"><i style="height:' + (R.porHora[hh] / maxH * 100).toFixed(1) + '%"></i></div>';
+  h += '</div><div class="rotulos">';
+  for (hh = ini_h; hh <= fim_h; hh++) h += '<span>' + (hh % 3 === 0 ? hh + 'h' : '') + '</span>';
+  h += '</div></div>';
+
+  h += '<div class="cartao"><h2>Água bebida × urina medida</h2>';
+  if (!comMedicao.length) {
+    h += '<div class="vazio">Nenhuma ida com volume medido no período. Use o diário miccional de 3 dias para medir.</div>';
+  } else {
+    var maxV = 2500;
+    comMedicao.forEach(function (d) { maxV = Math.max(maxV, R.porDia[d].agua, R.porDia[d].volume); });
+    comMedicao.forEach(function (d) {
+      var x = R.porDia[d], total = x.idasDia + x.idasNoite;
+      h += '<div class="hbar"><div class="nome"><span><b>' + dataCurta(d).substr(0, 5) + '</b> · ' + x.medidas + ' de ' + total + (total === 1 ? ' ida medida' : ' idas medidas') + '</span></div>' +
+        '<div class="trilho dupla"><i style="width:' + (x.agua / maxV * 100).toFixed(1) + '%"></i></div><div class="pequeno">💧 bebeu ' + L(x.agua) + ' L</div>' +
+        '<div class="trilho dupla urina"><i style="width:' + (x.volume / maxV * 100).toFixed(1) + '%"></i><b class="ref" style="left:' + (2500 / maxV * 100).toFixed(1) + '%"></b></div>' +
+        '<div class="pequeno">🚽 urinou ' + L(x.volume) + ' L' + (x.medidas < total ? ' (só das idas medidas)' : '') + '</div></div>';
+    });
+    h += '<div class="pequeno" style="margin-top:8px">A linha laranja marca 2,5 L de urina por dia, referência usada para quem tem cálculo renal. Confirme a sua meta com o urologista.</div>';
+  }
+  h += '</div>';
+
+  var totSint = R.sintomas.urgencia + R.sintomas.jato + R.sintomas.ardor + R.sintomas.sangue;
+  h += '<div class="cartao"><h2>Sintomas e crises</h2>';
+  if (!totSint && !p.crises.length) h += '<div class="vazio">Nenhum sintoma ou crise no período.</div>';
+  SINTOMAS.forEach(function (s) {
+    if (!R.sintomas[s[0]]) return;
+    h += '<div class="hbar"><div class="nome"><span>' + s[1] + ' ' + s[2] + '</span><b>' + R.sintomas[s[0]] + (R.sintomas[s[0]] === 1 ? ' vez' : ' vezes') + '</b></div></div>';
+  });
+  if (p.crises.length) {
+    h += '<ul class="lista">' + p.crises.slice().reverse().map(function (c) {
+      return '<li><div class="ic">⚠️</div><div class="meio"><div class="t">' + esc(nomeCrise(c.tipo)) + '</div><div class="d">' +
+        esc(dataCurta(diaDe(c.quando)) + ' ' + hora(c.quando) + (c.dor >= 0 ? ' · dor ' + c.dor + '/10' : '') + (c.nota ? ' · ' + c.nota : '')) + '</div></div></li>';
+    }).join('') + '</ul>';
+  }
+  h += '</div><div class="linha-btn" style="margin-bottom:14px"><button class="btn" id="abrir-relatorio">📄 Relatório para o médico (PDF)</button></div>';
+
+  var raiz = $('#conteudo');
+  raiz.innerHTML = h;
+  ligarSeletorGraficos(raiz);
+}
+
+// ---------------------------------------------- relatório para o médico (PDF)
+
+function janelaRelatorio() {
+  var d = E.diario || {};
+  var temDiario = d.existe && d.inicio <= Date.now();
+  var escolha = temDiario && d.concluido ? 'diario' : '30';
+  var html = '<h2>📄 Relatório para o médico</h2><p class="sub">Escolha o período. Depois, na tela de impressão do Android, escolha <b>“Salvar como PDF”</b> e compartilhe.</p>' +
+    '<label class="campo">Período</label><div class="chips" id="periodos">' +
+    (temDiario ? '<button class="chip mini" data-per="diario">📋 Diário miccional (' + dataCurta(diaDe(d.inicio)).substr(0, 5) + ')</button>' : '') +
+    '<button class="chip mini" data-per="7">7 dias</button><button class="chip mini" data-per="30">30 dias</button>' +
+    '<button class="chip mini" data-per="90">90 dias</button><button class="chip mini" data-per="outro">Outro…</button></div>' +
+    '<div class="duas oculto" id="datas"><div><label class="campo">De</label><input type="date" id="de" max="' + E.hoje + '" value="' + somarDias(E.hoje, -29) + '"></div>' +
+    '<div><label class="campo">Até</label><input type="date" id="ate" max="' + E.hoje + '" value="' + E.hoje + '"></div></div>' +
+    '<div class="linha-btn"><button class="btn" id="cancelar">Cancelar</button><button class="btn principal" id="gerar">Gerar PDF</button></div>';
+  var j = abrirJanela(html);
+  function marcar() {
+    Array.prototype.forEach.call(j.querySelectorAll('[data-per]'), function (b) { b.classList.toggle('sel', b.getAttribute('data-per') === escolha); });
+    j.querySelector('#datas').classList.toggle('oculto', escolha !== 'outro');
+  }
+  Array.prototype.forEach.call(j.querySelectorAll('[data-per]'), function (b) {
+    b.onclick = function () { escolha = b.getAttribute('data-per'); marcar(); };
+  });
+  marcar();
+  j.querySelector('#cancelar').onclick = fecharJanela;
+  j.querySelector('#gerar').onclick = function () {
+    var ini, fim;
+    if (escolha === 'diario') { ini = diaDe(d.inicio); fim = diaDe(Math.min(d.fim - 1, Date.now())); }
+    else if (escolha === 'outro') { ini = j.querySelector('#de').value; fim = j.querySelector('#ate').value; }
+    else { fim = E.hoje; ini = somarDias(E.hoje, -(+escolha - 1)); }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ini) || !/^\d{4}-\d{2}-\d{2}$/.test(fim) || ini > fim) { aviso('Confira as datas do período.'); return; }
+    if (dataDe(fim) - dataDe(ini) > 366 * 86400000) { aviso('Escolha no máximo um ano.'); return; }
+    var pagina = montarRelatorio(ini, fim, escolha === 'diario');
+    if (!pagina) return;
+    fecharJanela();
+    aviso('Abrindo a impressão… escolha “Salvar como PDF”.', null, 6000);
+    Android.imprimir(pagina, 'MinhaAgua-relatorio-' + ini + (ini === fim ? '' : '-a-' + fim));
+  };
+}
+
+/** Gráfico de barras em SVG para o relatório (series: listas empilhadas). */
+function svgBarras(dias, series, cores, ref, formato) {
+  var W = 680, H = 170, esq = 40, base = 22, topo = 8;
+  var max = ref || 0;
+  dias.forEach(function (d, i) { var t = 0; series.forEach(function (s) { t += s[i]; }); max = Math.max(max, t); });
+  max = max * 1.1 || 1;
+  var larg = (W - esq) / dias.length;
+  var y = function (v) { return H - base - v / max * (H - base - topo); };
+  var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 ' + W + ' ' + H + '">' +
+    '<line x1="' + esq + '" y1="' + (H - base) + '" x2="' + W + '" y2="' + (H - base) + '" stroke="#999" stroke-width="1"/>' +
+    '<text x="' + (esq - 4) + '" y="' + (topo + 8) + '" font-size="10" text-anchor="end" fill="#555">' + formato(max / 1.1) + '</text>' +
+    '<text x="' + (esq - 4) + '" y="' + (H - base) + '" font-size="10" text-anchor="end" fill="#555">0</text>';
+  dias.forEach(function (d, i) {
+    var acc = 0, x = esq + i * larg + larg * 0.15, w = larg * 0.7;
+    series.forEach(function (s, k) {
+      if (!s[i]) return;
+      svg += '<rect x="' + x.toFixed(1) + '" y="' + y(acc + s[i]).toFixed(1) + '" width="' + w.toFixed(1) + '" height="' + (y(acc) - y(acc + s[i])).toFixed(1) + '" fill="' + cores[k] + '"/>';
+      acc += s[i];
+    });
+    if (dias.length <= 31 || i % Math.ceil(dias.length / 15) === 0) {
+      var dd = dataDe(d);
+      svg += '<text x="' + (x + w / 2).toFixed(1) + '" y="' + (H - 7) + '" font-size="9" text-anchor="middle" fill="#555">' + dd.getDate() + '/' + (dd.getMonth() + 1) + '</text>';
+    }
+  });
+  if (ref) svg += '<line x1="' + esq + '" y1="' + y(ref).toFixed(1) + '" x2="' + W + '" y2="' + y(ref).toFixed(1) + '" stroke="#D9822B" stroke-width="1.5" stroke-dasharray="5,4"/>';
+  return svg + '</svg>';
+}
+
+function montarRelatorio(ini, fim, ehDiario) {
+  var p = chamar('periodo', ini, fim);
+  if (!p || p.erro) return null;
+  var R = resumirPeriodo(p);
+  var a = E.ajustes, mi = E.metaInfo;
+  var nDias = R.dias.length;
+  var tot = { agua: 0, outras: 0, idas: 0, noite: 0, cumpridos: 0, volume: 0, medidas: 0, diasMedidos: 0 };
+  R.dias.forEach(function (d) {
+    var x = R.porDia[d];
+    tot.agua += x.agua; tot.outras += x.outras; tot.idas += x.idasDia + x.idasNoite; tot.noite += x.noitesPorManha;
+    if (x.agua >= x.meta) tot.cumpridos++;
+    if (x.medidas) { tot.volume += x.volume; tot.medidas += x.medidas; tot.diasMedidos++; }
+  });
+  var um = function (v) { return v.toFixed(1).replace('.', ','); };
+  var css = 'body{font-family:sans-serif;color:#102A43;font-size:11pt;margin:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+    '.bloco{page-break-inside:avoid;break-inside:avoid}h2{page-break-after:avoid;break-after:avoid}' +
+    '@page{size:A4;margin:12mm}h1{font-size:17pt;margin:0 0 2px;color:#075A96}' +
+    'h2{font-size:12.5pt;margin:16px 0 6px;color:#075A96;border-bottom:1px solid #D9E6F1;padding-bottom:3px}.sub{color:#5B6B7A;font-size:9.5pt}' +
+    'table{border-collapse:collapse;width:100%;font-size:9pt}th,td{border:1px solid #D9E6F1;padding:3px 5px;text-align:left;vertical-align:top}' +
+    'th{background:#E3F1FB}.num{text-align:right}.resumo td{font-size:10pt}.caixa{background:#F2F8FD;border:1px solid #D9E6F1;border-radius:6px;padding:8px;white-space:pre-wrap}' +
+    '.leg span{display:inline-block;margin-right:14px;font-size:9pt;color:#5B6B7A}.leg i{display:inline-block;width:10px;height:10px;margin-right:4px;vertical-align:-1px}' +
+    'img.foto{max-width:150px;max-height:150px;border-radius:6px;margin:4px 6px 0 0}tr{page-break-inside:avoid}';
+  var h = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Relatório</title><style>' + css + '</style></head><body>';
+  h += '<h1>Relatório de hidratação e micção</h1><div class="sub">' + (a.nome ? esc(a.nome) + ' · ' : '') + mi.idade + ' anos · ' + mi.peso + ' kg · ' +
+    'Período: ' + dataCurta(ini) + ' a ' + dataCurta(fim) + ' (' + nDias + (nDias === 1 ? ' dia' : ' dias') + ')' + (ehDiario ? ' · <b>Diário miccional de 3 dias</b>' : '') +
+    '<br>Gerado em ' + dataCurta(E.hoje) + ' às ' + hora(Date.now()) + ' pelo app Minha Água De Cada Dia (registro feito pelo próprio paciente).</div>';
+  if (a.orientacao_medico) h += '<h2>Orientação do médico</h2><div class="caixa">' + esc(a.orientacao_medico) + '</div>';
+
+  h += '<h2>Resumo</h2><table class="resumo">' +
+    '<tr><td>Meta de água atual</td><td class="num">' + L(E.meta) + ' L/dia' + (mi.manual ? ' (manual)' : ' (' + mi.mlPorKg + ' ml/kg)') + '</td></tr>' +
+    '<tr><td>Água bebida (média)</td><td class="num">' + L(Math.round(tot.agua / nDias)) + ' L/dia</td></tr>' +
+    '<tr><td>Dias com a meta de água cumprida</td><td class="num">' + tot.cumpridos + ' de ' + nDias + '</td></tr>' +
+    '<tr><td>Outras bebidas (média, fora da meta)</td><td class="num">' + L(Math.round(tot.outras / nDias)) + ' L/dia</td></tr>' +
+    '<tr><td>Idas ao banheiro (média)</td><td class="num">' + um(tot.idas / nDias) + ' por dia</td></tr>' +
+    '<tr><td>Idas noturnas (' + esc(a.dormir) + '–' + esc(a.acordar) + ', média)</td><td class="num">' + um(tot.noite / nDias) + ' por noite</td></tr>' +
+    '<tr><td>Urina medida</td><td class="num">' + (tot.medidas ? tot.medidas + ' medições em ' + tot.diasMedidos + (tot.diasMedidos === 1 ? ' dia' : ' dias') + ', média ' + Math.round(tot.volume / tot.medidas) + ' ml por micção' : 'sem medições') + '</td></tr>' +
+    '<tr><td>Sintomas anotados</td><td class="num">' + (SINTOMAS.map(function (s) { return R.sintomas[s[0]] ? s[2] + ': ' + R.sintomas[s[0]] : ''; }).filter(Boolean).join(' · ') || 'nenhum') + '</td></tr>' +
+    '<tr><td>Crises registradas</td><td class="num">' + p.crises.length + '</td></tr></table>';
+
+  var outras = Object.keys(R.outrasPorBebida);
+  if (outras.length) {
+    h += '<div class="sub" style="margin-top:4px">Outras bebidas no período: ' + esc(outras.map(function (k) {
+      var b = bebida(k), x = R.outrasPorBebida[k];
+      return b.nome + ' ' + x.n + '× (' + L(x.ml) + ' L)';
+    }).join(' · ')) + '</div>';
+  }
+
+  h += '<div class="bloco"><h2>Água bebida por dia</h2>' + svgBarras(R.dias, [R.dias.map(function (d) { return R.porDia[d].agua / 1000; })], ['#0B6FB8'], E.meta / 1000, function (v) { return v.toFixed(1) + ' L'; }) +
+    '<div class="leg"><span><i style="background:#0B6FB8"></i>água (L)</span><span><i style="background:#D9822B"></i>meta atual</span></div></div>';
+  h += '<div class="bloco"><h2>Idas ao banheiro por dia</h2>' + svgBarras(R.dias, [R.dias.map(function (d) { return R.porDia[d].idasDia; }), R.dias.map(function (d) { return R.porDia[d].idasNoite; })], ['#0B6FB8', '#7B5EA7'], 0, function (v) { return Math.round(v); }) +
+    '<div class="leg"><span><i style="background:#0B6FB8"></i>de dia</span><span><i style="background:#7B5EA7"></i>à noite</span></div></div>';
+  if (tot.medidas) {
+    h += '<div class="bloco"><h2>Urina medida por dia</h2>' + svgBarras(R.dias, [R.dias.map(function (d) { return R.porDia[d].volume / 1000; })], ['#C9A227'], 2.5, function (v) { return v.toFixed(1) + ' L'; }) +
+      '<div class="leg"><span><i style="background:#C9A227"></i>urina medida (L)</span><span><i style="background:#D9822B"></i>2,5 L (referência para cálculo renal)</span></div></div>';
+  }
+
+  h += '<h2>Dia a dia</h2><table><tr><th>Data</th><th class="num">Água (L)</th><th class="num">Outras (L)</th><th class="num">Idas dia/noite</th><th class="num">Urina medida</th><th>Sintomas</th><th>Crises</th></tr>';
+  R.dias.slice().reverse().forEach(function (d) {
+    var x = R.porDia[d];
+    var sint = SINTOMAS.map(function (s) { return x.sintomas[s[0]] ? s[2] + ' ' + x.sintomas[s[0]] : ''; }).filter(Boolean).join(', ');
+    h += '<tr><td>' + dataCurta(d).substr(0, 5) + ' ' + SEMANA_CURTA[dataDe(d).getDay()] + '</td><td class="num">' + L(x.agua) + (x.agua >= x.meta ? ' ✓' : '') + '</td>' +
+      '<td class="num">' + (x.outras ? L(x.outras) : '–') + '</td><td class="num">' + x.idasDia + ' / ' + x.idasNoite + '</td>' +
+      '<td class="num">' + (x.medidas ? x.volume + ' ml (' + x.medidas + ')' : '–') + '</td><td>' + esc(sint || '–') + '</td>' +
+      '<td>' + esc(x.crises.map(function (c) { return TIPOS_CRISE.filter(function (t) { return t[0] === c.tipo; })[0][2] + (c.dor >= 0 ? ' (dor ' + c.dor + ')' : ''); }).join(', ') || '–') + '</td></tr>';
+  });
+  h += '</table><div class="sub">Idas noturnas na tabela: as do próprio dia entre ' + esc(a.dormir) + ' e ' + esc(a.acordar) + '.</div>';
+
+  if (p.crises.length) {
+    h += '<h2>Crises</h2><table><tr><th>Quando</th><th>O que</th><th>Dor</th><th>Nota</th></tr>';
+    p.crises.forEach(function (c) {
+      h += '<tr><td>' + dataCurta(diaDe(c.quando)) + ' ' + hora(c.quando) + '</td><td>' + esc(nomeCrise(c.tipo)) + '</td><td>' + (c.dor >= 0 ? c.dor + '/10' : '–') + '</td><td>' + esc(c.nota || '') +
+        (c.prova && c.provaTipo === 'foto' ? '<br><img class="foto" src="file://' + esc(E.sistema.pastaProvas + '/' + c.prova) + '">' : '') + '</td></tr>';
+    });
+    h += '</table>';
+  }
+
+  // Períodos curtos (como o diário de 3 dias): cada registro, hora a hora.
+  if (nDias <= 7) {
+    var ev = [];
+    p.registros.forEach(function (r) {
+      var b = bebida(r.bebida), l = r.local ? local(r.local) : null;
+      ev.push({ q: r.quando, o: 'Bebeu ' + b.nome.toLowerCase(), v: r.ml + ' ml', d: (l ? l.nome : '') + (r.motivo ? (l ? ' · ' : '') + partesMotivo(r.motivo).join(', ') : '') });
+    });
+    p.idas.forEach(function (i) {
+      ev.push({ q: i.quando, o: 'Urinou' + (i.noturna ? ' (noite)' : ''), v: i.volume ? i.volume + ' ml' : 'não medido',
+        d: sintomasTexto(i).map(function (t) { return t.replace(/^\S+ /, ''); }).concat(i.cor ? ['cor ' + NOMES_COR[i.cor - 1]] : []).concat(i.nota ? [i.nota] : []).join(', ') });
+    });
+    p.crises.forEach(function (c) { ev.push({ q: c.quando, o: nomeCrise(c.tipo).replace(/^\S+ /, ''), v: c.dor >= 0 ? 'dor ' + c.dor + '/10' : '', d: c.nota || '' }); });
+    ev.sort(function (x, y) { return x.q - y.q; });
+    h += '<h2>Registro detalhado</h2><table><tr><th>Data</th><th>Hora</th><th>Evento</th><th class="num">Quantidade</th><th>Detalhes</th></tr>';
+    ev.forEach(function (e) {
+      h += '<tr><td>' + dataCurta(diaDe(e.q)).substr(0, 5) + '</td><td>' + hora(e.q) + '</td><td>' + esc(e.o) + '</td><td class="num">' + esc(e.v) + '</td><td>' + esc(e.d) + '</td></tr>';
+    });
+    h += '</table>';
+  }
+  return h + '</body></html>';
 }
 
 // ============================================================== cópia de segurança
@@ -1097,6 +1857,7 @@ window.__provaPronta = function (json, erro) {
 
 window.__abrir = function (tela) {
   if (janelaAberta()) fecharJanela();
+  if (tela === 'relatorio') { irPara('hoje'); janelaRelatorio(); return; }
   irPara(tela === 'ajustes' ? 'ajustes' : 'hoje');
   if (tela === 'ajustes') setTimeout(function () { var c = $('#copia'); if (c) c.scrollIntoView(); }, 100);
 };

@@ -25,6 +25,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.json.JSONObject;
 
@@ -48,6 +49,11 @@ public class TagActivity extends Activity {
 
     private LinearLayout cartao;
     private long registroId = -1;
+    /** Ida ao banheiro registrada por uma tag de banheiro. */
+    private long idaId = -1;
+    private static final long FECHAR_IDA_EM = 10000;
+    /** Escala de cor da urina: do quase transparente ao âmbar. */
+    private static final int[] CORES = {0xFFF4F6EC, 0xFFF3ECA0, 0xFFEDD54E, 0xFFDDAA2A, 0xFFB97A16};
     private JSONObject local;
     private boolean repetido;
 
@@ -103,6 +109,7 @@ public class TagActivity extends Activity {
     private void processar(Intent i) {
         relogio.removeCallbacks(fechar);
         registroId = -1;
+        idaId = -1;
         repetido = false;
         local = null;
         Banco b = Banco.de(this);
@@ -115,6 +122,10 @@ public class TagActivity extends Activity {
         if (local == null || !local.optBoolean("ativo")) {
             mensagem("Tag não cadastrada",
                 "Esta tag é de um local que foi apagado ou não é do Minha Água. Grave-a de novo em Tags, dentro do app.", true);
+            return;
+        }
+        if ("banheiro".equals(local.optString("tipo"))) {
+            processarIda(b, id);
             return;
         }
         try {
@@ -254,6 +265,139 @@ public class TagActivity extends Activity {
             finish();
         }), true);
         c.addView(l2);
+    }
+
+    // ------------------------------------------------------------------ ida ao banheiro
+
+    private void processarIda(Banco b, long localId) {
+        try {
+            long recente = b.idaRecenteDaTag(localId, REPETIDO_EM);
+            if (recente > 0) {
+                idaId = recente;
+                repetido = true;
+            } else {
+                idaId = b.registrarIda(localId, "tag", System.currentTimeMillis());
+                Avisos.vibrar(this, 60);
+            }
+        } catch (Exception e) {
+            mensagem("Não consegui registrar", e.getMessage() == null ? "Tente de novo." : e.getMessage(), true);
+            return;
+        }
+        mostrarIda();
+        // Durante o diário miccional o aviso fica aberto até você anotar o volume.
+        if (!b.diarioAtivo()) relogio.postDelayed(fechar, FECHAR_IDA_EM);
+    }
+
+    private void salvarIda(String chave, Object valor) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("id", idaId);
+            o.put(chave, valor);
+            Banco.de(this).editarIda(o);
+        } catch (Exception e) {
+            Toast.makeText(this, e.getMessage() == null ? "Não consegui salvar." : e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private Button alternador(String texto, boolean ligado) {
+        Button b = botao(texto, ligado, null);
+        b.setTextSize(14);
+        b.setMinHeight(dp(42));
+        return b;
+    }
+
+    private void mostrarIda() {
+        Banco b = Banco.de(this);
+        JSONObject ida;
+        try { ida = b.ida(idaId); } catch (Exception e) { ida = null; }
+        if (ida == null) { finish(); return; }
+        int[] n = b.idasDeHoje();
+        boolean diario = b.diarioAtivo();
+        String hora = new SimpleDateFormat("HH:mm", Locale.US).format(new Date(ida.optLong("quando")));
+
+        LinearLayout c = novoCartao();
+        c.addView(texto("🚽 Ida ao banheiro", 24, AZUL, true));
+        TextView sub = texto(local.optString("icone") + " " + local.optString("nome") + " · " + hora
+            + (ida.optBoolean("noturna") ? " · 🌙 noturna" : "") + (repetido ? " · já registrada agora há pouco" : ""), 15, CINZA, false);
+        sub.setPadding(0, dp(2), 0, dp(6));
+        c.addView(sub);
+        c.addView(texto("Hoje: " + n[0] + (n[0] == 1 ? " ida" : " idas") + (n[1] > 0 ? " · " + n[1] + " à noite" : ""), 16, 0xFF102A43, true));
+        if (diario) {
+            TextView d = texto("📋 Diário miccional: anote o volume desta ida.", 15, 0xFFB5651D, true);
+            d.setPadding(0, dp(6), 0, 0);
+            c.addView(d);
+        }
+
+        // Sintomas: um toque liga, outro desliga.
+        String[][] sintomas = {{"urgencia", "⚡ Urgência"}, {"jato", "💧 Jato fraco"}, {"ardor", "🔥 Ardor/dor"}, {"sangue", "🩸 Sangue"}};
+        for (int linha = 0; linha < 2; linha++) {
+            LinearLayout l = linha();
+            for (int k = 0; k < 2; k++) {
+                final String chave = sintomas[linha * 2 + k][0];
+                final boolean ligado = ida.optBoolean(chave);
+                Button bt = alternador(sintomas[linha * 2 + k][1], ligado);
+                bt.setOnClickListener(v -> { salvarIda(chave, !ligado); mostrarIda(); });
+                adicionar(l, bt, k == 1);
+            }
+            c.addView(l);
+        }
+
+        // Cor da urina (toque de novo na mesma cor para desmarcar).
+        TextView rotuloCor = texto("Cor da urina", 14, CINZA, true);
+        rotuloCor.setPadding(0, dp(12), 0, 0);
+        c.addView(rotuloCor);
+        LinearLayout cores = linha();
+        ((LinearLayout.LayoutParams) cores.getLayoutParams()).topMargin = dp(6);
+        final int corAtual = ida.optInt("cor");
+        for (int i = 0; i < CORES.length; i++) {
+            final int valor = i + 1;
+            View bolinha = new View(this);
+            GradientDrawable g = new GradientDrawable();
+            g.setShape(GradientDrawable.OVAL);
+            g.setColor(CORES[i]);
+            g.setStroke(valor == corAtual ? dp(4) : dp(1), valor == corAtual ? AZUL : 0xFFB0BEC5);
+            bolinha.setBackground(g);
+            bolinha.setOnClickListener(v -> { salvarIda("cor", valor == corAtual ? 0 : valor); mostrarIda(); });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(40), 1);
+            if (i < CORES.length - 1) p.rightMargin = dp(10);
+            cores.addView(bolinha, p);
+        }
+        c.addView(cores);
+
+        // Volume (ml)
+        LinearLayout lv = linha();
+        final EditText campo = new EditText(this);
+        campo.setHint(diario ? "Volume (ml) — anote!" : "Volume (ml), opcional");
+        campo.setInputType(InputType.TYPE_CLASS_NUMBER);
+        campo.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        campo.setTextSize(17);
+        if (ida.optInt("volume") > 0) campo.setText(String.valueOf(ida.optInt("volume")));
+        LinearLayout.LayoutParams pc = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2);
+        pc.rightMargin = dp(8);
+        lv.addView(campo, pc);
+        Button salvarVol = botao("Salvar", true, v -> {
+            int ml;
+            try { ml = Integer.parseInt(campo.getText().toString().trim()); } catch (Exception e) { campo.setError("Digite um número"); return; }
+            if (ml < 1 || ml > 3000) { campo.setError("Entre 1 e 3000 ml"); return; }
+            salvarIda("volume", ml);
+            Toast.makeText(this, "Volume salvo: " + ml + " ml", Toast.LENGTH_SHORT).show();
+            mostrarIda();
+        });
+        lv.addView(salvarVol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        c.addView(lv);
+        campo.setOnEditorActionListener((v, a, e) -> { salvarVol.performClick(); return true; });
+
+        LinearLayout fim = linha();
+        adicionar(fim, botao("Desfazer", false, v -> desfazerIda()), false);
+        adicionar(fim, botao("OK", true, v -> finish()), true);
+        c.addView(fim);
+    }
+
+    private void desfazerIda() {
+        try { Banco.de(this).apagarIda(idaId); } catch (Exception e) { }
+        idaId = -1;
+        mensagem("Registro desfeito", "Esta ida ao banheiro não foi anotada.", false);
+        relogio.postDelayed(fechar, 1500);
     }
 
     private void desfazer() {

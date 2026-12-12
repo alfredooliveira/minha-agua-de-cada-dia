@@ -35,7 +35,7 @@ public final class Banco extends SQLiteOpenHelper {
     }
 
     private Banco(Context c) {
-        super(c, "minhaagua.db", null, 2);
+        super(c, "minhaagua.db", null, 3);
         ctx = c;
     }
 
@@ -94,6 +94,42 @@ public final class Banco extends SQLiteOpenHelper {
             v.put("ordem", i + 1);
             db.insert("bebidas", null, v);
         }
+        atualizarPara3(db);
+    }
+
+    /** Versão 3: idas ao banheiro, crises do cálculo e locais do tipo "banheiro". */
+    private static void atualizarPara3(SQLiteDatabase db) {
+        db.execSQL("ALTER TABLE locais ADD COLUMN tipo TEXT NOT NULL DEFAULT 'agua'");
+        db.execSQL("CREATE TABLE idas (id INTEGER PRIMARY KEY AUTOINCREMENT, quando INTEGER NOT NULL, local_id INTEGER, "
+            + "urgencia INTEGER NOT NULL DEFAULT 0, jato INTEGER NOT NULL DEFAULT 0, ardor INTEGER NOT NULL DEFAULT 0, sangue INTEGER NOT NULL DEFAULT 0, "
+            + "cor INTEGER NOT NULL DEFAULT 0, volume INTEGER NOT NULL DEFAULT 0, nota TEXT NOT NULL DEFAULT '', origem TEXT NOT NULL DEFAULT 'app')");
+        db.execSQL("CREATE INDEX idas_quando ON idas(quando)");
+        db.execSQL("CREATE TABLE crises (id INTEGER PRIMARY KEY AUTOINCREMENT, quando INTEGER NOT NULL, tipo TEXT NOT NULL, "
+            + "dor INTEGER NOT NULL DEFAULT -1, nota TEXT NOT NULL DEFAULT '', "
+            + "prova TEXT NOT NULL DEFAULT '', prova_tipo TEXT NOT NULL DEFAULT '', prova_origem TEXT NOT NULL DEFAULT '')");
+        db.execSQL("CREATE INDEX crises_quando ON crises(quando)");
+        semearBanheiros(db);
+    }
+
+    /** Cria "Banheiro de casa" e "Banheiro do trabalho" se ainda não houver nenhum banheiro. */
+    private static void semearBanheiros(SQLiteDatabase db) {
+        try (Cursor c = db.rawQuery("SELECT 1 FROM locais WHERE tipo='banheiro'", null)) {
+            if (c.moveToFirst()) return;
+        }
+        int ordem;
+        try (Cursor c = db.rawQuery("SELECT COALESCE(MAX(ordem),0)+1 FROM locais", null)) {
+            ordem = c.moveToFirst() ? c.getInt(0) : 1;
+        }
+        String[][] banheiros = {{"Banheiro de casa", "🚽"}, {"Banheiro do trabalho", "🏢"}};
+        for (String[] x : banheiros) {
+            ContentValues v = new ContentValues();
+            v.put("nome", x[0]);
+            v.put("ml", 0);
+            v.put("icone", x[1]);
+            v.put("tipo", "banheiro");
+            v.put("ordem", ordem++);
+            db.insert("locais", null, v);
+        }
     }
 
     @Override
@@ -104,6 +140,7 @@ public final class Banco extends SQLiteOpenHelper {
             db.execSQL("ALTER TABLE registros ADD COLUMN prova_tipo TEXT NOT NULL DEFAULT ''");
             db.execSQL("ALTER TABLE registros ADD COLUMN prova_origem TEXT NOT NULL DEFAULT ''");
         }
+        if (antiga < 3) atualizarPara3(db);
     }
 
     // ------------------------------------------------------------------ ajustes
@@ -122,6 +159,8 @@ public final class Banco extends SQLiteOpenHelper {
         PADRAO.put("botoes_app", "200,500");
         PADRAO.put("botoes_widget", "250,500");
         PADRAO.put("ultimo_backup", "0");
+        PADRAO.put("nome", "");
+        PADRAO.put("orientacao_medico", "");
     }
 
     public String aj(String chave) {
@@ -174,6 +213,8 @@ public final class Banco extends SQLiteOpenHelper {
             for (String s : p) { int n = inteiro(s); if (n < 10 || n > ML_MAXIMO) return "Valor de botão inválido: " + s.trim(); }
         }
         if (!"0".equals(v.get("lembretes")) && !"1".equals(v.get("lembretes"))) return "Valor de lembretes inválido.";
+        if (v.get("nome").length() > 60) return "O nome deve ter até 60 letras.";
+        if (v.get("orientacao_medico").length() > 1500) return "A orientação do médico deve ter até 1500 letras.";
 
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
@@ -384,7 +425,7 @@ public final class Banco extends SQLiteOpenHelper {
     public long registrar(int ml, String bebida, long localId, String motivo, String origem, long quando) {
         if (ml < 1 || ml > ML_MAXIMO) throw new IllegalArgumentException("Quantidade deve ficar entre 1 e " + ML_MAXIMO + " ml.");
         if (bebida == null || !bebidaExiste(bebida)) throw new IllegalArgumentException("Bebida desconhecida.");
-        if (localId > 0 && !localExiste(localId)) throw new IllegalArgumentException("Local desconhecido.");
+        if (localId > 0 && !localDoTipo(localId, "agua")) throw new IllegalArgumentException("Local desconhecido.");
         String h = hoje();
         int antes = aguaDeHoje();
         guardarMetaDeHoje();
@@ -484,7 +525,7 @@ public final class Banco extends SQLiteOpenHelper {
     /** Nomes de todos os arquivos de prova em uso. */
     public java.util.Set<String> provasEmUso() {
         java.util.Set<String> s = new java.util.HashSet<>();
-        try (Cursor c = getReadableDatabase().rawQuery("SELECT prova FROM registros WHERE prova<>''", null)) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT prova FROM registros WHERE prova<>'' UNION SELECT prova FROM crises WHERE prova<>''", null)) {
             while (c.moveToNext()) s.add(c.getString(0));
         }
         return s;
@@ -563,7 +604,7 @@ public final class Banco extends SQLiteOpenHelper {
 
     public JSONObject local(long id) throws Exception {
         try (Cursor c = getReadableDatabase().rawQuery(
-                "SELECT id, nome, ml, icone, ativo, tag_gravada, ordem FROM locais WHERE id=?", new String[]{String.valueOf(id)})) {
+                "SELECT id, nome, ml, icone, ativo, tag_gravada, ordem, tipo FROM locais WHERE id=?", new String[]{String.valueOf(id)})) {
             return c.moveToFirst() ? localJson(c) : null;
         }
     }
@@ -577,13 +618,14 @@ public final class Banco extends SQLiteOpenHelper {
         o.put("ativo", c.getInt(4) == 1);
         o.put("tagGravada", c.getLong(5));
         o.put("ordem", c.getInt(6));
+        o.put("tipo", c.getString(7));
         return o;
     }
 
     public JSONArray locais() throws Exception {
         JSONArray a = new JSONArray();
         try (Cursor c = getReadableDatabase().rawQuery(
-                "SELECT id, nome, ml, icone, ativo, tag_gravada, ordem FROM locais ORDER BY ordem, id", null)) {
+                "SELECT id, nome, ml, icone, ativo, tag_gravada, ordem, tipo FROM locais ORDER BY ordem, id", null)) {
             while (c.moveToNext()) a.put(localJson(c));
         }
         return a;
@@ -593,15 +635,24 @@ public final class Banco extends SQLiteOpenHelper {
         String nome = o.optString("nome", "").trim();
         int ml = o.optInt("ml", 0);
         String icone = o.optString("icone", "💧").trim();
+        long id = o.optLong("id", 0);
+        // O tipo (água ou banheiro) é escolhido na criação e não muda depois.
+        String tipo = o.optString("tipo", "agua");
+        if (id > 0) {
+            JSONObject atual = local(id);
+            if (atual == null) throw new IllegalArgumentException("Local não encontrado.");
+            tipo = atual.getString("tipo");
+        }
+        if (!"agua".equals(tipo) && !"banheiro".equals(tipo)) throw new IllegalArgumentException("Tipo de local inválido.");
         if (nome.isEmpty() || nome.length() > 40) throw new IllegalArgumentException("Dê um nome ao local (até 40 letras).");
-        if (ml < 10 || ml > ML_MAXIMO) throw new IllegalArgumentException("Quantidade deve ficar entre 10 e " + ML_MAXIMO + " ml.");
-        if (icone.isEmpty()) icone = "💧";
+        if ("banheiro".equals(tipo)) ml = 0;
+        else if (ml < 10 || ml > ML_MAXIMO) throw new IllegalArgumentException("Quantidade deve ficar entre 10 e " + ML_MAXIMO + " ml.");
+        if (icone.isEmpty()) icone = "banheiro".equals(tipo) ? "🚽" : "💧";
         ContentValues v = new ContentValues();
         v.put("nome", nome);
         v.put("ml", ml);
         v.put("icone", icone);
         v.put("ativo", 1);
-        long id = o.optLong("id", 0);
         if (id > 0) {
             getWritableDatabase().update("locais", v, "id=?", new String[]{String.valueOf(id)});
             return id;
@@ -609,6 +660,7 @@ public final class Banco extends SQLiteOpenHelper {
         try (Cursor c = getReadableDatabase().rawQuery("SELECT COALESCE(MAX(ordem),0)+1 FROM locais", null)) {
             v.put("ordem", c.moveToFirst() ? c.getInt(0) : 1);
         }
+        v.put("tipo", tipo);
         return getWritableDatabase().insert("locais", null, v);
     }
 
@@ -711,6 +763,246 @@ public final class Banco extends SQLiteOpenHelper {
         return a;
     }
 
+    // ------------------------------------------------------------------ idas ao banheiro
+
+    private boolean localDoTipo(long id, String tipo) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT 1 FROM locais WHERE id=? AND tipo=?", new String[]{String.valueOf(id), tipo})) {
+            return c.moveToFirst();
+        }
+    }
+
+    /** Ida "noturna": entre a hora de dormir e a de acordar. */
+    public boolean noturna(long quando) {
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(quando);
+        int m = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
+        return m < minutos(aj("acordar")) || m >= minutos(aj("dormir"));
+    }
+
+    public long registrarIda(long localId, String origem, long quando) {
+        if (localId > 0 && !localDoTipo(localId, "banheiro")) throw new IllegalArgumentException("Banheiro desconhecido.");
+        if (quando > System.currentTimeMillis() + 60000) throw new IllegalArgumentException("O horário não pode ficar no futuro.");
+        ContentValues v = new ContentValues();
+        v.put("quando", quando);
+        if (localId > 0) v.put("local_id", localId); else v.putNull("local_id");
+        v.put("origem", origem == null ? "app" : origem);
+        long id = getWritableDatabase().insert("idas", null, v);
+        Avisos.dadosMudaram(ctx);
+        return id;
+    }
+
+    /** Altera uma ida (só os campos presentes): sintomas, cor (0 a 5), volume (ml, 0 = não medido), nota, horário e banheiro. */
+    public void editarIda(JSONObject o) throws Exception {
+        long id = o.getLong("id");
+        ContentValues v = new ContentValues();
+        for (String k : new String[]{"urgencia", "jato", "ardor", "sangue"}) if (o.has(k)) v.put(k, o.optBoolean(k) ? 1 : 0);
+        if (o.has("cor")) {
+            int cor = o.getInt("cor");
+            if (cor < 0 || cor > 5) throw new IllegalArgumentException("Cor inválida.");
+            v.put("cor", cor);
+        }
+        if (o.has("volume")) {
+            int vol = o.getInt("volume");
+            if (vol < 0 || vol > 3000) throw new IllegalArgumentException("O volume deve ficar entre 1 e 3000 ml (ou vazio).");
+            v.put("volume", vol);
+        }
+        if (o.has("nota")) {
+            String n = o.getString("nota").trim();
+            if (n.length() > 200) throw new IllegalArgumentException("A nota deve ter até 200 letras.");
+            v.put("nota", n);
+        }
+        if (o.has("quando")) {
+            long q = o.getLong("quando");
+            if (q > System.currentTimeMillis() + 60000) throw new IllegalArgumentException("O horário não pode ficar no futuro.");
+            v.put("quando", q);
+        }
+        if (o.has("local")) {
+            long l = o.optLong("local", 0);
+            if (l > 0 && !localDoTipo(l, "banheiro")) throw new IllegalArgumentException("Banheiro desconhecido.");
+            if (l > 0) v.put("local_id", l); else v.putNull("local_id");
+        }
+        if (v.size() > 0 && getWritableDatabase().update("idas", v, "id=?", new String[]{String.valueOf(id)}) == 0)
+            throw new IllegalArgumentException("Registro não encontrado.");
+        Avisos.dadosMudaram(ctx);
+    }
+
+    public void apagarIda(long id) {
+        getWritableDatabase().delete("idas", "id=?", new String[]{String.valueOf(id)});
+        Avisos.dadosMudaram(ctx);
+    }
+
+    public long idaRecenteDaTag(long localId, long ms) {
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT id FROM idas WHERE local_id=? AND origem='tag' AND quando>=? ORDER BY quando DESC LIMIT 1",
+                new String[]{String.valueOf(localId), String.valueOf(System.currentTimeMillis() - ms)})) {
+            return c.moveToFirst() ? c.getLong(0) : -1;
+        }
+    }
+
+    public JSONArray idas(long ini, long fim) throws Exception {
+        return consultarIdas("quando>=? AND quando<?", new String[]{String.valueOf(ini), String.valueOf(fim)});
+    }
+
+    public JSONObject ida(long id) throws Exception {
+        JSONArray a = consultarIdas("id=?", new String[]{String.valueOf(id)});
+        return a.length() > 0 ? a.getJSONObject(0) : null;
+    }
+
+    private JSONArray consultarIdas(String onde, String[] args) throws Exception {
+        JSONArray a = new JSONArray();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT id, quando, local_id, urgencia, jato, ardor, sangue, cor, volume, nota, origem FROM idas WHERE " + onde + " ORDER BY quando", args)) {
+            while (c.moveToNext()) {
+                JSONObject o = new JSONObject();
+                o.put("id", c.getLong(0));
+                o.put("quando", c.getLong(1));
+                o.put("local", c.isNull(2) ? 0 : c.getLong(2));
+                o.put("urgencia", c.getInt(3) == 1);
+                o.put("jato", c.getInt(4) == 1);
+                o.put("ardor", c.getInt(5) == 1);
+                o.put("sangue", c.getInt(6) == 1);
+                o.put("cor", c.getInt(7));
+                o.put("volume", c.getInt(8));
+                o.put("nota", c.getString(9));
+                o.put("origem", c.getString(10));
+                o.put("noturna", noturna(c.getLong(1)));
+                a.put(o);
+            }
+        }
+        return a;
+    }
+
+    /** {total, noite} das idas de hoje. */
+    public int[] idasDeHoje() {
+        String h = hoje();
+        int total = 0, noite = 0;
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT quando FROM idas WHERE quando>=? AND quando<?",
+                new String[]{String.valueOf(inicioDoDia(h)), String.valueOf(fimDoDia(h))})) {
+            while (c.moveToNext()) {
+                total++;
+                if (noturna(c.getLong(0))) noite++;
+            }
+        }
+        return new int[]{total, noite};
+    }
+
+    // ------------------------------------------------------------------ crises do cálculo
+
+    static final String[] TIPOS_CRISE = {"colica", "calculo", "sangue", "ps", "outro"};
+
+    /** Cria ou altera uma crise: {id?, quando, tipo, dor (-1 a 10), nota, prova, provaTipo, provaOrigem}. */
+    public long salvarCrise(JSONObject o) throws Exception {
+        String tipo = o.optString("tipo", "");
+        if (!java.util.Arrays.asList(TIPOS_CRISE).contains(tipo)) throw new IllegalArgumentException("Escolha o tipo da crise.");
+        int dor = o.optInt("dor", -1);
+        if (dor < -1 || dor > 10) throw new IllegalArgumentException("A dor vai de 0 a 10.");
+        long quando = o.optLong("quando", System.currentTimeMillis());
+        if (quando > System.currentTimeMillis() + 60000) throw new IllegalArgumentException("O horário não pode ficar no futuro.");
+        String nota = o.optString("nota", "").trim();
+        if (nota.length() > 500) throw new IllegalArgumentException("A nota deve ter até 500 letras.");
+        String prova = o.optString("prova", "").trim();
+        String provaTipo = o.optString("provaTipo", ""), provaOrigem = o.optString("provaOrigem", "");
+        if (!prova.isEmpty()) {
+            if (!Provas.nomeValido(prova) || !Provas.arquivo(ctx, prova).isFile()) throw new IllegalArgumentException("Arquivo da foto não encontrado.");
+            if (!"foto".equals(provaTipo) && !"video".equals(provaTipo)) throw new IllegalArgumentException("Tipo de arquivo inválido.");
+            if (!"camera".equals(provaOrigem) && !"galeria".equals(provaOrigem)) provaOrigem = "galeria";
+        } else {
+            provaTipo = "";
+            provaOrigem = "";
+        }
+        ContentValues v = new ContentValues();
+        v.put("quando", quando);
+        v.put("tipo", tipo);
+        v.put("dor", dor);
+        v.put("nota", nota);
+        v.put("prova", prova);
+        v.put("prova_tipo", provaTipo);
+        v.put("prova_origem", provaOrigem);
+        long id = o.optLong("id", 0);
+        if (id > 0) {
+            String antiga = "";
+            try (Cursor c = getReadableDatabase().rawQuery("SELECT prova FROM crises WHERE id=?", new String[]{String.valueOf(id)})) {
+                if (!c.moveToFirst()) throw new IllegalArgumentException("Crise não encontrada.");
+                antiga = c.getString(0);
+            }
+            getWritableDatabase().update("crises", v, "id=?", new String[]{String.valueOf(id)});
+            if (!antiga.isEmpty() && !antiga.equals(prova)) Provas.apagarArquivo(ctx, antiga);
+            return id;
+        }
+        return getWritableDatabase().insert("crises", null, v);
+    }
+
+    public void apagarCrise(long id) {
+        String prova = "";
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT prova FROM crises WHERE id=?", new String[]{String.valueOf(id)})) {
+            if (c.moveToFirst()) prova = c.getString(0);
+        }
+        getWritableDatabase().delete("crises", "id=?", new String[]{String.valueOf(id)});
+        if (!prova.isEmpty()) Provas.apagarArquivo(ctx, prova);
+    }
+
+    public JSONArray crises(long ini, long fim) throws Exception {
+        JSONArray a = new JSONArray();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT id, quando, tipo, dor, nota, prova, prova_tipo, prova_origem FROM crises WHERE quando>=? AND quando<? ORDER BY quando",
+                new String[]{String.valueOf(ini), String.valueOf(fim)})) {
+            while (c.moveToNext()) {
+                JSONObject o = new JSONObject();
+                o.put("id", c.getLong(0));
+                o.put("quando", c.getLong(1));
+                o.put("tipo", c.getString(2));
+                o.put("dor", c.getInt(3));
+                o.put("nota", c.getString(4));
+                o.put("prova", c.getString(5));
+                o.put("provaTipo", c.getString(6));
+                o.put("provaOrigem", c.getString(7));
+                a.put(o);
+            }
+        }
+        return a;
+    }
+
+    // ------------------------------------------------------------------ diário miccional de 3 dias
+
+    public JSONObject diario() throws Exception {
+        JSONObject o = new JSONObject();
+        long ini = ajLong("diario_inicio"), fim = ajLong("diario_fim"), agora = System.currentTimeMillis();
+        o.put("inicio", ini);
+        o.put("fim", fim);
+        boolean existe = ini > 0 && fim > ini;
+        o.put("existe", existe);
+        o.put("pendente", existe && agora < ini);
+        o.put("ativo", existe && agora >= ini && agora < fim);
+        o.put("concluido", existe && agora >= fim);
+        o.put("dia", existe && agora >= ini ? Math.min(3, (int) ((agora - ini) / (24L * 60 * 60 * 1000)) + 1) : 0);
+        return o;
+    }
+
+    public boolean diarioAtivo() {
+        long ini = ajLong("diario_inicio"), fim = ajLong("diario_fim"), agora = System.currentTimeMillis();
+        return ini > 0 && agora >= ini && agora < fim;
+    }
+
+    /** Começa no próximo horário de acordar e dura 3 dias completos. */
+    public void iniciarDiario() {
+        int acordar = minutos(aj("acordar"));
+        Calendar c = Calendar.getInstance();
+        c.set(Calendar.HOUR_OF_DAY, acordar / 60);
+        c.set(Calendar.MINUTE, acordar % 60);
+        c.set(Calendar.SECOND, 0);
+        c.set(Calendar.MILLISECOND, 0);
+        if (c.getTimeInMillis() <= System.currentTimeMillis()) c.add(Calendar.DAY_OF_MONTH, 1);
+        long ini = c.getTimeInMillis();
+        c.add(Calendar.DAY_OF_MONTH, 3);
+        defAj("diario_inicio", String.valueOf(ini));
+        defAj("diario_fim", String.valueOf(c.getTimeInMillis()));
+    }
+
+    public void cancelarDiario() {
+        defAj("diario_inicio", "0");
+        defAj("diario_fim", "0");
+    }
+
     // ------------------------------------------------------------------ resumo para a tela
 
     public JSONObject estado() throws Exception {
@@ -730,6 +1022,9 @@ public final class Banco extends SQLiteOpenHelper {
         o.put("locais", locais());
         o.put("bebidas", bebidas());
         o.put("motivos", motivos());
+        o.put("idas", idas(inicioDoDia(h), fimDoDia(h)));
+        o.put("crises", crises(inicioDoDia(h), fimDoDia(h)));
+        o.put("diario", diario());
         return o;
     }
 
@@ -749,6 +1044,8 @@ public final class Banco extends SQLiteOpenHelper {
         JSONObject o = new JSONObject();
         o.put("dias", dias);
         o.put("registros", registros(inicioDoDia(ini), fimDoDia(fim)));
+        o.put("idas", idas(inicioDoDia(ini), fimDoDia(fim)));
+        o.put("crises", crises(inicioDoDia(ini), fimDoDia(fim)));
         return o;
     }
 
@@ -764,8 +1061,12 @@ public final class Banco extends SQLiteOpenHelper {
             while (c.moveToNext()) aj.put(c.getString(0), c.getString(1));
         }
         o.put("ajustes", aj);
-        o.put("locais", tabela("SELECT id, nome, ml, icone, ativo, tag_gravada, ordem FROM locais",
-            new String[]{"id", "nome", "ml", "icone", "ativo", "tag_gravada", "ordem"}));
+        o.put("locais", tabela("SELECT id, nome, ml, icone, ativo, tag_gravada, ordem, tipo FROM locais",
+            new String[]{"id", "nome", "ml", "icone", "ativo", "tag_gravada", "ordem", "tipo"}));
+        o.put("idas", tabela("SELECT id, quando, local_id, urgencia, jato, ardor, sangue, cor, volume, nota, origem FROM idas ORDER BY quando",
+            new String[]{"id", "quando", "local_id", "urgencia", "jato", "ardor", "sangue", "cor", "volume", "nota", "origem"}));
+        o.put("crises", tabela("SELECT id, quando, tipo, dor, nota, prova, prova_tipo, prova_origem FROM crises ORDER BY quando",
+            new String[]{"id", "quando", "tipo", "dor", "nota", "prova", "prova_tipo", "prova_origem"}));
         o.put("bebidas", tabela("SELECT codigo, nome, icone, conta_meta, ml, ativo, ordem FROM bebidas",
             new String[]{"codigo", "nome", "icone", "conta_meta", "ml", "ativo", "ordem"}));
         o.put("registros", tabela("SELECT id, quando, ml, bebida, local_id, motivo, origem, prova, prova_tipo, prova_origem FROM registros ORDER BY quando",
@@ -815,7 +1116,7 @@ public final class Banco extends SQLiteOpenHelper {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
-            for (String t : new String[]{"registros", "locais", "bebidas", "ajustes", "metas_dia"}) db.delete(t, null, null);
+            for (String t : new String[]{"registros", "locais", "bebidas", "ajustes", "metas_dia", "idas", "crises"}) db.delete(t, null, null);
             JSONObject aj = o.getJSONObject("ajustes");
             java.util.Iterator<String> k = aj.keys();
             while (k.hasNext()) {
@@ -830,6 +1131,12 @@ public final class Banco extends SQLiteOpenHelper {
             inserirTodos(db, "registros", o.getJSONArray("registros"));
             JSONArray metas = o.optJSONArray("metas_dia");
             if (metas != null) inserirTodos(db, "metas_dia", metas);
+            JSONArray idas = o.optJSONArray("idas");
+            if (idas != null) inserirTodos(db, "idas", idas);
+            JSONArray crises = o.optJSONArray("crises");
+            if (crises != null) inserirTodos(db, "crises", crises);
+            // Cópias antigas não tinham banheiros: cria os dois de fábrica.
+            semearBanheiros(db);
             // A água pura precisa existir sempre.
             try (Cursor c = db.rawQuery("SELECT 1 FROM bebidas WHERE codigo='agua'", null)) {
                 if (!c.moveToFirst()) throw new IllegalArgumentException("A cópia está incompleta (falta a água).");

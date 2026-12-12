@@ -25,6 +25,8 @@ import android.nfc.tech.NdefFormatable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
+import android.print.PrintAttributes;
+import android.print.PrintManager;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.webkit.JavascriptInterface;
@@ -797,6 +799,56 @@ public class MainActivity extends Activity {
             }
         }
 
+        // ---- banheiro, crises e diário miccional
+        /** {local?, quando?} → {ok, id} */
+        @JavascriptInterface
+        public String registrarIda(String json) {
+            try {
+                JSONObject o = new JSONObject(json);
+                long q = o.optLong("quando", 0);
+                if (q <= 0) q = System.currentTimeMillis();
+                return ok(Banco.de(MainActivity.this).registrarIda(o.optLong("local", 0), "app", q));
+            } catch (Exception e) {
+                return erro(e);
+            }
+        }
+
+        @JavascriptInterface
+        public String editarIda(String json) {
+            try { Banco.de(MainActivity.this).editarIda(new JSONObject(json)); return ok(null); } catch (Exception e) { return erro(e); }
+        }
+
+        @JavascriptInterface
+        public String apagarIda(String id) {
+            try { Banco.de(MainActivity.this).apagarIda(Long.parseLong(id)); return ok(null); } catch (Exception e) { return erro(e); }
+        }
+
+        @JavascriptInterface
+        public String salvarCrise(String json) {
+            try { return ok(Banco.de(MainActivity.this).salvarCrise(new JSONObject(json))); } catch (Exception e) { return erro(e); }
+        }
+
+        @JavascriptInterface
+        public String apagarCrise(String id) {
+            try { Banco.de(MainActivity.this).apagarCrise(Long.parseLong(id)); return ok(null); } catch (Exception e) { return erro(e); }
+        }
+
+        @JavascriptInterface
+        public String iniciarDiario() {
+            try { Banco.de(MainActivity.this).iniciarDiario(); return ok(null); } catch (Exception e) { return erro(e); }
+        }
+
+        @JavascriptInterface
+        public String cancelarDiario() {
+            try { Banco.de(MainActivity.this).cancelarDiario(); return ok(null); } catch (Exception e) { return erro(e); }
+        }
+
+        /** Abre a tela de impressão do Android com a página do relatório (lá se escolhe "Salvar como PDF"). */
+        @JavascriptInterface
+        public void imprimir(String html, String titulo) {
+            runOnUiThread(() -> imprimirPagina(html, titulo));
+        }
+
         // ---- prova (foto ou vídeo)
         /** tipo: "foto" ou "video". Resposta em window.__provaPronta(json, erro). */
         @JavascriptInterface
@@ -903,6 +955,36 @@ public class MainActivity extends Activity {
         public void abrirLink(final String url) {
             runOnUiThread(() -> abrirUrl(url));
         }
+    }
+
+    // ---------------------------------------------- relatório em PDF (impressão)
+    private WebView webImpressao;
+
+    private void imprimirPagina(String html, String titulo) {
+        final String nome = titulo == null || titulo.trim().isEmpty() ? "MinhaAgua-relatorio" : titulo.trim();
+        WebView w = new WebView(this);
+        w.getSettings().setAllowFileAccess(true);
+        w.setWebViewClient(new WebViewClient() {
+            private boolean feito = false;
+
+            @Override
+            public void onPageFinished(WebView v, String url) {
+                if (feito) return;
+                feito = true;
+                try {
+                    PrintManager pm = (PrintManager) getSystemService(Context.PRINT_SERVICE);
+                    PrintAttributes at = new PrintAttributes.Builder()
+                        .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                        .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
+                        .build();
+                    pm.print(nome, v.createPrintDocumentAdapter(nome), at);
+                } catch (Exception e) {
+                    chamarJs("__aviso", "Não consegui abrir a impressão: " + e.getMessage());
+                }
+            }
+        });
+        webImpressao = w;
+        w.loadDataWithBaseURL("file:///android_asset/", html, "text/html", "UTF-8", null);
     }
 
     // ---------------------------------------------- instalação pelo PackageInstaller

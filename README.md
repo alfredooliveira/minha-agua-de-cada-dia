@@ -9,6 +9,10 @@ App Android para estimular e controlar a água que você bebe durante o dia, com
 - **Ritmo e lembretes**: a meta é distribuída entre a hora de acordar e a hora "meta até". O app confere de meia em meia hora; se você estiver pelo menos um copo atrás, o celular vibra (sem som) e mostra o aviso, a cada 30 minutos, só entre acordar e dormir.
 - **Outras bebidas** (café, chá, suco, leite, refrigerante, isotônico, água de coco, água saborizada, cerveja, vinho…): ficam à parte e não contam na meta, exceto a água saborizada. Cada registro sem tag pode ter um **"onde/por quê"**.
 - **Prova (opcional)**: foto ou vídeo (até 30 s) em cada registro, pela câmera (marcada como "feita na hora") ou pela galeria. Também dá para anexar pelo aviso da tag.
+- **Banheiro**: cada ida registrada por tag NFC no banheiro, pelo botão 🚽 +1 do app ou pelo 🚽 do widget, com sintomas de um toque (urgência, jato fraco/esforço, ardor/dor, sangue), cor da urina (5 tons) e volume opcional. Idas entre a hora de dormir e a de acordar são marcadas como noturnas.
+- **Diário miccional de 3 dias**: começa no próximo horário de acordar, pede o volume de cada ida e, no fim, oferece o relatório.
+- **Crises do cálculo**: cólica (dor 0–10), cálculo expelido, sangue, pronto-socorro, com nota e foto.
+- **Relatório para o médico (PDF)**: resumo, gráficos, tabela dia a dia, crises e, em períodos curtos, o registro hora a hora. Sai pela impressão do Android ("Salvar como PDF").
 - **Histórico** editável (quantidade, horário, local, motivo, apagar) e **gráficos** de 7 e 30 dias: por dia, por local, por horário, outras bebidas e motivos. Sequência de dias com a meta cumprida.
 - **Cópia de segurança**: em Ajustes › Salvar cópia, o arquivo .zip (dados, fotos e vídeos) vai para o Google Drive. Cópias antigas em .json também podem ser restauradas. Aos domingos, às 20h, o app lembra se faz uma semana sem cópia. Restaurar lê o arquivo de volta.
 - Os dados ficam só no celular.

@@ -17,6 +17,7 @@ public class Acoes extends BroadcastReceiver {
 
     static final String ACAO_BEBER = "br.minhaagua.app.BEBER";
     static final String ACAO_CONFERIR = "br.minhaagua.app.CONFERIR";
+    static final String ACAO_IDA = "br.minhaagua.app.IDA";
     static final String EXTRA_ML = "ml";
     static final String EXTRA_ORIGEM = "origem";
 
@@ -33,6 +34,17 @@ public class Acoes extends BroadcastReceiver {
                 Avisos.vibrar(c, 40);
                 Toast.makeText(c, "💧 +" + ml + " ml · hoje " + Avisos.litros(b.aguaDeHoje()) + " de "
                     + Avisos.litros(b.metaAtual()) + " L", Toast.LENGTH_SHORT).show();
+            } catch (Exception e) {
+                Toast.makeText(c, "Não consegui registrar: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        } else if (ACAO_IDA.equals(acao)) {
+            try {
+                Banco b = Banco.de(c);
+                b.registrarIda(0, "widget", System.currentTimeMillis());
+                Avisos.vibrar(c, 40);
+                int[] n = b.idasDeHoje();
+                Toast.makeText(c, "🚽 Ida registrada · " + n[0] + (n[0] == 1 ? " hoje" : " hoje") + (n[1] > 0 ? " (" + n[1] + " à noite)" : ""),
+                    Toast.LENGTH_SHORT).show();
             } catch (Exception e) {
                 Toast.makeText(c, "Não consegui registrar: " + e.getMessage(), Toast.LENGTH_LONG).show();
             }

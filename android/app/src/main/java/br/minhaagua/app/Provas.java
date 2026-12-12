@@ -178,6 +178,7 @@ public final class Provas {
             v.put("prova_tipo", "");
             v.put("prova_origem", "");
             b.getWritableDatabase().update("registros", v, "prova=?", new String[]{nome});
+            b.getWritableDatabase().update("crises", v, "prova=?", new String[]{nome});
         }
     }
 }

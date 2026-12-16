@@ -83,6 +83,19 @@
                 android:resource="@xml/widget_info" />
         </receiver>
 
+        <!-- Widget largo (4×2): água, ritmo, sequência, banheiro e três botões. -->
+        <receiver
+            android:name=".WidgetLargo"
+            android:exported="true"
+            android:label="@string/widget_largo_nome">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_largo_info" />
+        </receiver>
+
         <!-- Botões do widget e das notificações, e a conferência de meia em meia hora. -->
         <receiver
             android:name=".Acoes"

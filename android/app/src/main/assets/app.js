@@ -952,7 +952,7 @@ function telaAjustes() {
   h += '<div class="cartao"><h2>👆 Botões de registro</h2>' +
     '<label class="campo">Botões da tela Hoje (ml)</label><div class="duas"><input type="number" id="app1" value="' + bApp[0] + '"><input type="number" id="app2" value="' + bApp[1] + '"></div>' +
     '<label class="campo">Botões do widget (ml)</label><div class="duas"><input type="number" id="wid1" value="' + bWid[0] + '"><input type="number" id="wid2" value="' + bWid[1] + '"></div>' +
-    '<div class="pequeno" style="margin-top:8px">Para pôr o widget na tela do celular: toque e segure num espaço vazio da tela inicial › Widgets › Minha Água.</div></div>';
+    '<div class="pequeno" style="margin-top:8px">Para pôr um widget na tela do celular: toque e segure num espaço vazio da tela inicial › Widgets › Minha Água. Há dois: o estreito (4×1) e o largo (4×2), que mostra também o ritmo, a sequência de dias e as idas ao banheiro.</div></div>';
 
   h += '<div class="cartao" id="saude"><h2>🩺 Saúde</h2>' +
     '<label class="campo">Seu nome (sai no relatório)</label><input type="text" id="nome-pessoa" maxlength="60" value="' + esc(a.nome) + '">' +

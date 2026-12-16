@@ -40,7 +40,7 @@ public class Acoes extends BroadcastReceiver {
         } else if (ACAO_IDA.equals(acao)) {
             try {
                 Banco b = Banco.de(c);
-                b.registrarIda(0, "widget", System.currentTimeMillis());
+                b.registrarIda(b.banheiroProvavel(), "widget", System.currentTimeMillis());
                 Avisos.vibrar(c, 40);
                 int[] n = b.idasDeHoje();
                 Toast.makeText(c, "🚽 Ida registrada · " + n[0] + (n[0] == 1 ? " hoje" : " hoje") + (n[1] > 0 ? " (" + n[1] + " à noite)" : ""),

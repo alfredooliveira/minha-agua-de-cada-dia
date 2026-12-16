@@ -285,3 +285,8 @@ input[type=time], input[type=date] { min-width: 0; padding-left: 8px; padding-ri
 .trilho.urina i { background: #C9A227; }
 .trilho .ref { position: absolute; top: -4px; bottom: -4px; width: 0; border-left: 2px dashed var(--laranja); }
 textarea { resize: vertical; line-height: 1.4; }
+
+/* ---------------------------------------------------------------- volumes mais usados */
+.chip.freq { border-color: var(--azul); color: var(--azul-escuro); font-weight: 700; }
+.chip.freq::before { content: "★ "; color: var(--laranja); }
+.legenda-freq { width: 100%; margin-top: 2px; }

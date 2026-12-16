@@ -70,6 +70,7 @@ public class MainActivity extends Activity {
     /** Extra para abrir a janela de um registro (vindo do aviso da tag). */
     static final String EXTRA_REGISTRO = "registro";
     private static final int PEDIDO_NOTIFICACOES = 10;
+    private static final int PEDIDO_LOCALIZACAO = 11;
 
     private WebView web;
     private volatile long gravandoLocal = -1;
@@ -146,6 +147,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (gravandoLocal > 0) ligarLeitorNfc();
+        Localizacao.atualizar(this, null);
         chamarJs("__atualizarTela");
     }
 
@@ -265,6 +267,7 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int pedido, String[] permissoes, int[] resultados) {
         super.onRequestPermissionsResult(pedido, permissoes, resultados);
+        if (pedido == PEDIDO_LOCALIZACAO) Localizacao.atualizar(this, null);
         chamarJs("__atualizarTela");
     }
 
@@ -632,6 +635,7 @@ public class MainActivity extends Activity {
                 sis.put("notificacoes", notificacoesLigadas());
                 sis.put("bateria", bateriaLiberada());
                 sis.put("versao", versao());
+                sis.put("localizacao", Localizacao.permitida(MainActivity.this));
                 long[] uso = Provas.uso(MainActivity.this);
                 sis.put("pastaProvas", Provas.pasta(MainActivity.this).getAbsolutePath());
                 sis.put("provas", uso[0]);
@@ -806,8 +810,12 @@ public class MainActivity extends Activity {
             try {
                 JSONObject o = new JSONObject(json);
                 long q = o.optLong("quando", 0);
+                long local = o.optLong("local", 0);
+                Banco b = Banco.de(MainActivity.this);
+                // Ida de agora, sem banheiro escolhido: o app escolhe pela localização (ou pelo histórico).
+                if (q <= 0 && local <= 0) local = b.banheiroProvavel();
                 if (q <= 0) q = System.currentTimeMillis();
-                return ok(Banco.de(MainActivity.this).registrarIda(o.optLong("local", 0), "app", q));
+                return ok(b.registrarIda(local, "app", q));
             } catch (Exception e) {
                 return erro(e);
             }
@@ -841,6 +849,43 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String cancelarDiario() {
             try { Banco.de(MainActivity.this).cancelarDiario(); return ok(null); } catch (Exception e) { return erro(e); }
+        }
+
+        // ---- localização dos banheiros
+        @JavascriptInterface
+        public void pedirLocalizacao() {
+            runOnUiThread(() -> {
+                String fina = android.Manifest.permission.ACCESS_FINE_LOCATION, grossa = android.Manifest.permission.ACCESS_COARSE_LOCATION;
+                Banco b = Banco.de(MainActivity.this);
+                if (b.aj("pediu_localizacao").isEmpty() || shouldShowRequestPermissionRationale(fina)) {
+                    b.defAj("pediu_localizacao", "1");
+                    requestPermissions(new String[]{fina, grossa}, PEDIDO_LOCALIZACAO);
+                } else {
+                    startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+                }
+            });
+        }
+
+        /** Salva onde fica o banheiro, com a posição de agora. Resposta em window.__localizacaoSalva(ok, msg). */
+        @JavascriptInterface
+        public void salvarLocalizacaoBanheiro(String id) {
+            final long local;
+            try { local = Long.parseLong(id); } catch (Exception e) { return; }
+            if (!Localizacao.permitida(MainActivity.this)) { chamarJs("__localizacaoSalva", false, "Permita a localização primeiro."); return; }
+            runOnUiThread(() -> Localizacao.atualizar(MainActivity.this, l -> {
+                if (l == null) { chamarJs("__localizacaoSalva", false, "Não consegui a localização. Veja se a localização do celular está ligada e tente de novo."); return; }
+                try {
+                    Banco.de(MainActivity.this).localizarBanheiro(local, l[0], l[1], false);
+                    chamarJs("__localizacaoSalva", true, "Localização salva (precisão de uns " + Math.round(l[2]) + " m).");
+                } catch (Exception e) {
+                    chamarJs("__localizacaoSalva", false, e.getMessage());
+                }
+            }));
+        }
+
+        @JavascriptInterface
+        public String esquecerLocalizacaoBanheiro(String id) {
+            try { Banco.de(MainActivity.this).esquecerLocalBanheiro(Long.parseLong(id)); return ok(null); } catch (Exception e) { return erro(e); }
         }
 
         /** Abre a tela de impressão do Android com a página do relatório (lá se escolhe "Salvar como PDF"). */

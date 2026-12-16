@@ -278,6 +278,7 @@ public class TagActivity extends Activity {
             } else {
                 idaId = b.registrarIda(localId, "tag", System.currentTimeMillis());
                 Avisos.vibrar(this, 60);
+                aprenderLocal(localId);
             }
         } catch (Exception e) {
             mensagem("Não consegui registrar", e.getMessage() == null ? "Tente de novo." : e.getMessage(), true);
@@ -286,6 +287,15 @@ public class TagActivity extends Activity {
         mostrarIda();
         // Durante o diário miccional o aviso fica aberto até você anotar o volume.
         if (!b.diarioAtivo()) relogio.postDelayed(fechar, FECHAR_IDA_EM);
+    }
+
+    /** Encostou na tag do banheiro: o app guarda onde ele fica (só com a localização permitida e precisa). */
+    private void aprenderLocal(long localId) {
+        final android.content.Context app = getApplicationContext();
+        Localizacao.atualizar(app, l -> {
+            if (l == null || l[2] > 100) return;
+            try { Banco.de(app).localizarBanheiro(localId, l[0], l[1], true); } catch (Exception e) { }
+        });
     }
 
     private void salvarIda(String chave, Object valor) {
@@ -364,10 +374,28 @@ public class TagActivity extends Activity {
         }
         c.addView(cores);
 
+        // Volumes mais anotados: um toque salva.
+        java.util.List<Integer> freq = b.frequentesUrina(4);
+        int[] padrao = {200, 250, 300, 350};
+        for (int i = 0; freq.size() < 4 && i < padrao.length; i++) if (!freq.contains(padrao[i])) freq.add(padrao[i]);
+        java.util.Collections.sort(freq);
+        LinearLayout rapidos = linha();
+        final int volAtual = ida.optInt("volume");
+        for (int i = 0; i < freq.size(); i++) {
+            final int ml = freq.get(i);
+            Button bt = alternador(ml + " ml", ml == volAtual);
+            bt.setOnClickListener(v -> {
+                salvarIda("volume", ml == volAtual ? 0 : ml);
+                mostrarIda();
+            });
+            adicionar(rapidos, bt, i == freq.size() - 1);
+        }
+        c.addView(rapidos);
+
         // Volume (ml)
         LinearLayout lv = linha();
         final EditText campo = new EditText(this);
-        campo.setHint(diario ? "Volume (ml) — anote!" : "Volume (ml), opcional");
+        campo.setHint(diario ? "Outro volume (ml) — anote!" : "Outro volume (ml)");
         campo.setInputType(InputType.TYPE_CLASS_NUMBER);
         campo.setImeOptions(EditorInfo.IME_ACTION_DONE);
         campo.setTextSize(17);

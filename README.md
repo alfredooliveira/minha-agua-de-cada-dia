@@ -10,6 +10,8 @@ App Android para estimular e controlar a água que você bebe durante o dia, com
 - **Outras bebidas** (café, chá, suco, leite, refrigerante, isotônico, água de coco, água saborizada, cerveja, vinho…): ficam à parte e não contam na meta, exceto a água saborizada. Cada registro sem tag pode ter um **"onde/por quê"**.
 - **Prova (opcional)**: foto ou vídeo (até 30 s) em cada registro, pela câmera (marcada como "feita na hora") ou pela galeria. Também dá para anexar pelo aviso da tag.
 - **Banheiro**: cada ida registrada por tag NFC no banheiro, pelo botão 🚽 +1 do app ou pelo 🚽 do widget, com sintomas de um toque (urgência, jato fraco/esforço, ardor/dor, sangue), cor da urina (5 tons) e volume opcional. Idas entre a hora de dormir e a de acordar são marcadas como noturnas.
+- **Volumes mais usados**: as janelas de água e de banheiro, e o aviso da tag do banheiro, sugerem como botões (★) os volumes que você mais anotou nos últimos 60 dias (urina agrupada de 50 em 50 ml).
+- **Banheiro pela localização**: cada banheiro guarda onde fica (aprende ao encostar na tag, ou "📍 Salvar a localização atual"); uma ida sem tag vem com o banheiro mais próximo ou, sem localização recente, o que você costuma usar naquele horário.
 - **Diário miccional de 3 dias**: começa no próximo horário de acordar, pede o volume de cada ida e, no fim, oferece o relatório.
 - **Crises do cálculo**: cólica (dor 0–10), cálculo expelido, sangue, pronto-socorro, com nota e foto.
 - **Relatório para o médico (PDF)**: resumo, gráficos, tabela dia a dia, crises e, em períodos curtos, o registro hora a hora. Sai pela impressão do Android ("Salvar como PDF").

@@ -41,6 +41,25 @@ function partesMotivo(m) {
   });
 }
 
+/**
+ * Volumes sugeridos: primeiro os mais usados (do histórico dos últimos 60 dias), depois os comuns,
+ * até 'total' valores, em ordem crescente. Devolve {lista, frequentes}.
+ */
+function volumesSugeridos(frequentes, comuns, total) {
+  var lista = [];
+  (frequentes || []).forEach(function (v) { if (lista.indexOf(v) < 0 && lista.length < total) lista.push(v); });
+  var freq = lista.slice();
+  comuns.forEach(function (v) { if (lista.indexOf(v) < 0 && lista.length < total) lista.push(v); });
+  lista.sort(function (a, b) { return a - b; });
+  return { lista: lista, frequentes: freq };
+}
+
+function chipsVolume(sug, atributo) {
+  return sug.lista.map(function (v) {
+    return '<button class="chip' + (sug.frequentes.indexOf(v) >= 0 ? ' freq' : '') + '" ' + atributo + '="' + v + '">' + v + '</button>';
+  }).join('') + (sug.frequentes.length ? '<div class="pequeno legenda-freq">★ mais usados por você</div>' : '');
+}
+
 function doisDig(n) { return (n < 10 ? '0' : '') + n; }
 
 function hora(ms) { var d = new Date(ms); return doisDig(d.getHours()) + ':' + doisDig(d.getMinutes()); }
@@ -230,7 +249,11 @@ function janelaRegistro(reg, opcoes) {
   }
 
   var bebidas = E.bebidas.filter(function (b) { return b.ativo || b.codigo === r.bebida; });
-  var sugestoes = [100, 150, 200, 250, 300, 350, 500, 750, 1000];
+  var COMUNS_AGUA = [100, 150, 200, 250, 300, 350, 500, 750, 1000];
+  function sugestoesDe(codigo) {
+    var f = E.frequentes && E.frequentes.agua ? E.frequentes.agua[codigo] : null;
+    return volumesSugeridos(f, COMUNS_AGUA, 8);
+  }
 
   var html = '<h2>' + (novo ? (r.bebida === 'agua' && !opcoes.outraBebida ? 'Registrar água' : 'Registrar bebida') : 'Editar registro') + '</h2>';
   html += '<label class="campo">Bebida</label><div class="chips" id="bebidas">';
@@ -240,9 +263,7 @@ function janelaRegistro(reg, opcoes) {
   html += '</div><div class="pequeno" id="conta"></div>';
 
   html += '<label class="campo">Quantidade (ml)</label><input type="number" id="ml" inputmode="numeric" min="1" max="5000" value="' + r.ml + '">';
-  html += '<div class="chips" style="margin-top:8px">';
-  sugestoes.forEach(function (s) { html += '<button class="chip" data-ml="' + s + '">' + s + '</button>'; });
-  html += '</div>';
+  html += '<div class="chips" style="margin-top:8px" id="sugestoes">' + chipsVolume(sugestoesDe(r.bebida), 'data-ml') + '</div>';
 
   html += '<div class="duas"><div><label class="campo">Dia</label><input type="date" id="dia" max="' + diaDe(agora) + '" value="' + diaDe(r.quando) + '"></div>' +
     '<div><label class="campo">Hora</label><input type="time" id="hora" value="' + hora(r.quando) + '"></div></div>';
@@ -357,11 +378,16 @@ function janelaRegistro(reg, opcoes) {
       Array.prototype.forEach.call(j.querySelectorAll('#bebidas .chip'), function (x) { x.classList.toggle('sel', x === c); });
       if (novo) campoMl.value = bebida(r.bebida).ml;
       mostrarConta();
+      j.querySelector('#sugestoes').innerHTML = chipsVolume(sugestoesDe(r.bebida), 'data-ml');
+      ligarSugestoes();
     };
   });
-  Array.prototype.forEach.call(j.querySelectorAll('[data-ml]'), function (c) {
-    c.onclick = function () { campoMl.value = c.getAttribute('data-ml'); };
-  });
+  function ligarSugestoes() {
+    Array.prototype.forEach.call(j.querySelectorAll('#sugestoes [data-ml]'), function (c) {
+      c.onclick = function () { campoMl.value = c.getAttribute('data-ml'); };
+    });
+  }
+  ligarSugestoes();
   // ---- local: botões pequenos, com "+ Novo local" que cria ali mesmo
   var localSel = r.local;
   function desenharLocais() {
@@ -783,6 +809,7 @@ function lastNonZero(a) { for (var i = a.length - 1; i >= 0; i--) if (a[i]) retu
 
 function itemLocalTag(l) {
   var detalhe = l.tipo === 'banheiro' ? 'registra a ida ao banheiro' : l.ml + ' ml';
+  if (l.tipo === 'banheiro') detalhe += l.lat !== null && l.lat !== undefined ? ' · 📍 localização salva' : '';
   return '<li><div class="ic">' + esc(l.icone) + '</div><div class="meio"><div class="t">' + esc(l.nome) + '</div>' +
     '<div class="d quebra">' + detalhe + ' · ' + (l.tagGravada ? 'tag gravada em ' + dataCurta(diaDe(l.tagGravada)) : 'tag ainda não gravada') + '</div></div>' +
     '<div style="display:flex;gap:6px"><button class="btn pequeno" data-editar="' + l.id + '">Editar</button>' +
@@ -803,6 +830,7 @@ function telaTags() {
   h += '<ul class="lista">' + agua.map(itemLocalTag).join('') + '</ul><div class="linha-btn"><button class="btn" id="novo">+ Novo local de água</button></div></div>';
 
   h += '<div class="cartao"><h2>🚽 Banheiros</h2><div class="sub">Encostando o celular na tag do banheiro, a ida é registrada na hora e aparecem os botões de sintomas, cor e volume.</div>';
+  if (!s.localizacao) h += '<div class="alerta azul" style="margin-top:10px"><div class="txt">📍 Permita a localização para o app escolher o banheiro sozinho quando você registrar sem tag.</div><button class="btn pequeno" id="perm-loc">Permitir</button></div>';
   if (!ban.length) h += '<div class="vazio">Nenhum banheiro cadastrado.</div>';
   h += '<ul class="lista">' + ban.map(itemLocalTag).join('') + '</ul><div class="linha-btn"><button class="btn" id="novo-ban">+ Novo banheiro</button></div></div>';
 
@@ -817,6 +845,7 @@ function telaTags() {
   if ((b = raiz.querySelector('#a-nfc'))) b.onclick = function () { Android.abrirAjustesNfc(); };
   raiz.querySelector('#novo').onclick = function () { janelaLocal(null, 'agua'); };
   raiz.querySelector('#novo-ban').onclick = function () { janelaLocal(null, 'banheiro'); };
+  if ((b = raiz.querySelector('#perm-loc'))) b.onclick = function () { Android.pedirLocalizacao(); };
   Array.prototype.forEach.call(raiz.querySelectorAll('[data-editar]'), function (x) {
     x.onclick = function () { janelaLocal(local(+x.getAttribute('data-editar'))); };
   });
@@ -845,10 +874,36 @@ function janelaLocal(l, tipoNovo) {
     [200, 250, 300, 350, 500, 750, 1000].forEach(function (s) { html += '<button class="chip" data-ml="' + s + '">' + s + '</button>'; });
     html += '</div>';
   }
+  if (ehBanheiro && !novo) {
+    var temLocal = l.lat !== null && l.lat !== undefined;
+    html += '<label class="campo">Localização</label><div class="caixa pequeno" id="loc-status">' +
+      (temLocal ? '📍 Salva. Idas registradas perto daqui, sem tag, já vêm com este banheiro.' : 'Ainda não salva. Ela é aprendida sozinha quando você encosta na tag, ou salve agora estando no banheiro.') + '</div>' +
+      '<div class="chips" style="margin-top:8px"><button class="chip mini" id="loc-salvar">📍 Salvar a localização atual</button>' +
+      (temLocal ? '<button class="chip mini perigo" id="loc-esquecer">Esquecer</button>' : '') + '</div>';
+  } else if (ehBanheiro) {
+    html += '<div class="pequeno" style="margin-top:10px">Depois de criar, abra o banheiro de novo para salvar a localização (ou encoste na tag dele).</div>';
+  }
   html += '<div class="linha-btn">' + (novo ? '<button class="btn" id="cancelar">Cancelar</button>' : '<button class="btn perigo" id="apagar">Apagar</button>') +
     '<button class="btn principal" id="salvar">Salvar</button></div>';
   var j = abrirJanela(html);
   var icone = l.icone;
+  var bl;
+  if ((bl = j.querySelector('#loc-salvar'))) bl.onclick = function () {
+    if (!E.sistema.localizacao) { Android.pedirLocalizacao(); aviso('Permita a localização e toque de novo.'); return; }
+    j.querySelector('#loc-status').textContent = '⏳ Pegando a localização…';
+    localizacaoAlvo = function (ok, msg) {
+      localizacaoAlvo = null;
+      var st = j.querySelector('#loc-status');
+      if (st) st.textContent = (ok ? '📍 ' : '⚠️ ') + msg;
+      carregar();
+      desenhar();
+    };
+    Android.salvarLocalizacaoBanheiro(String(l.id));
+  };
+  if ((bl = j.querySelector('#loc-esquecer'))) bl.onclick = function () {
+    var r = chamar('esquecerLocalizacaoBanheiro', String(l.id));
+    if (r && !r.erro) { carregar(); j.querySelector('#loc-status').textContent = 'Localização apagada.'; bl.remove(); }
+  };
   Array.prototype.forEach.call(j.querySelectorAll('[data-ic]'), function (c) {
     c.onclick = function () {
       icone = c.getAttribute('data-ic');
@@ -985,6 +1040,7 @@ function telaAjustes() {
   h += '<div class="cartao"><h2>📱 Celular</h2><ul class="lista">' +
     '<li><div class="ic">🔔</div><div class="meio"><div class="t">Notificações</div><div class="d">' + (s.notificacoes ? 'ligadas' : 'desligadas') + '</div></div>' + (s.notificacoes ? '<div class="dir">✓</div>' : '<button class="btn pequeno" id="p-notif">Ativar</button>') + '</li>' +
     '<li><div class="ic">🔋</div><div class="meio"><div class="t">Economia de bateria</div><div class="d">' + (s.bateria ? 'app liberado' : 'pode atrasar os lembretes') + '</div></div>' + (s.bateria ? '<div class="dir">✓</div>' : '<button class="btn pequeno" id="p-bat">Liberar</button>') + '</li>' +
+    '<li><div class="ic">📍</div><div class="meio"><div class="t">Localização</div><div class="d">' + (s.localizacao ? 'permitida: escolhe o banheiro' : 'não permitida') + '</div></div>' + (s.localizacao ? '<div class="dir">✓</div>' : '<button class="btn pequeno" id="p-loc">Permitir</button>') + '</li>' +
     '<li><div class="ic">📡</div><div class="meio"><div class="t">NFC</div><div class="d">' + (!s.nfc ? 'este celular não tem' : (s.nfcLigado ? 'ligado' : 'desligado')) + '</div></div>' + (s.nfc && !s.nfcLigado ? '<button class="btn pequeno" id="p-nfc">Ligar</button>' : (s.nfc ? '<div class="dir">✓</div>' : '')) + '</li>' +
     '</ul></div>';
 
@@ -1031,6 +1087,7 @@ function telaAjustes() {
   if ((b = raiz.querySelector('#p-notif'))) b.onclick = function () { Android.pedirNotificacoes(); };
   if ((b = raiz.querySelector('#p-bat'))) b.onclick = function () { Android.pedirBateria(); };
   if ((b = raiz.querySelector('#p-nfc'))) b.onclick = function () { Android.abrirAjustesNfc(); };
+  if ((b = raiz.querySelector('#p-loc'))) b.onclick = function () { Android.pedirLocalizacao(); };
   raiz.querySelector('#procurar').onclick = function () { procurandoManual = true; aviso('Procurando…'); Android.verificarAtualizacao(); };
 }
 
@@ -1280,7 +1337,7 @@ function janelaIda(ida, opcoes) {
   var diario = E.diario && E.diario.existe && x.quando >= E.diario.inicio && x.quando < E.diario.fim;
 
   var html = '<h2>🚽 ' + (opcoes.recemCriada ? 'Ida registrada' : 'Ida ao banheiro') + '</h2>';
-  if (opcoes.recemCriada) html += '<p class="sub">Já está anotada. Se quiser, acrescente os detalhes.</p>';
+  if (opcoes.recemCriada) html += '<p class="sub">Já está anotada' + (x.local && local(x.local) ? ', em ' + esc(local(x.local).nome) + ' (escolhido pelo app; dá para trocar abaixo)' : '') + '. Se quiser, acrescente os detalhes.</p>';
   if (diario) html += '<div class="alerta azul"><div class="txt">📋 Diário miccional: anote o volume desta ida.</div></div>';
   html += '<label class="campo">Sintomas (toque para marcar)</label><div class="chips" id="sintomas">';
   SINTOMAS.forEach(function (s) {
@@ -1293,6 +1350,7 @@ function janelaIda(ida, opcoes) {
   html += '</div><div class="pequeno" id="nome-cor">' + (x.cor ? NOMES_COR[x.cor - 1] : 'não informada') + '</div>' +
     '<label class="campo">Volume (ml)' + (diario ? ' — anote!' : ', opcional') + '</label>' +
     '<input type="number" id="volume" inputmode="numeric" min="1" max="3000" placeholder="Ex.: 300" value="' + (x.volume || '') + '">' +
+    '<div class="chips" style="margin-top:8px" id="vol-sug">' + chipsVolume(volumesSugeridos(E.frequentes ? E.frequentes.urina : [], [150, 200, 250, 300, 350, 400], 6), 'data-v') + '</div>' +
     '<div class="duas"><div><label class="campo">Dia</label><input type="date" id="dia" max="' + diaDe(agora) + '" value="' + diaDe(x.quando) + '"></div>' +
     '<div><label class="campo">Hora</label><input type="time" id="hora" value="' + hora(x.quando) + '"></div></div>' +
     '<label class="campo">Banheiro</label><div class="chips" id="banheiros"></div>' +
@@ -1328,6 +1386,9 @@ function janelaIda(ida, opcoes) {
     });
   }
   desenharBanheiros();
+  Array.prototype.forEach.call(j.querySelectorAll('[data-v]'), function (b) {
+    b.onclick = function () { j.querySelector('#volume').value = b.getAttribute('data-v'); };
+  });
   if (diario && !x.volume) setTimeout(function () { var v = j.querySelector('#volume'); if (v) v.scrollIntoView({ block: 'center' }); }, 200);
 
   var c = j.querySelector('#cancelar');
@@ -1847,6 +1908,12 @@ window.__abrirRegistro = function (id) {
   var reg = registroDeHoje(id);
   if (reg) janelaRegistro(reg);
   else aviso('Não encontrei esse registro.');
+};
+
+var localizacaoAlvo = null;
+window.__localizacaoSalva = function (ok, msg) {
+  if (localizacaoAlvo) localizacaoAlvo(ok, msg);
+  else aviso(msg);
 };
 
 /** Resposta da câmera ou da galeria. */

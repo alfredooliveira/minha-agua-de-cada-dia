@@ -35,7 +35,7 @@ public final class Banco extends SQLiteOpenHelper {
     }
 
     private Banco(Context c) {
-        super(c, "minhaagua.db", null, 3);
+        super(c, "minhaagua.db", null, 4);
         ctx = c;
     }
 
@@ -95,6 +95,13 @@ public final class Banco extends SQLiteOpenHelper {
             db.insert("bebidas", null, v);
         }
         atualizarPara3(db);
+        atualizarPara4(db);
+    }
+
+    /** Versão 4: onde fica cada banheiro (para escolher o banheiro pela localização). */
+    private static void atualizarPara4(SQLiteDatabase db) {
+        db.execSQL("ALTER TABLE locais ADD COLUMN lat REAL");
+        db.execSQL("ALTER TABLE locais ADD COLUMN lng REAL");
     }
 
     /** Versão 3: idas ao banheiro, crises do cálculo e locais do tipo "banheiro". */
@@ -141,6 +148,7 @@ public final class Banco extends SQLiteOpenHelper {
             db.execSQL("ALTER TABLE registros ADD COLUMN prova_origem TEXT NOT NULL DEFAULT ''");
         }
         if (antiga < 3) atualizarPara3(db);
+        if (antiga < 4) atualizarPara4(db);
     }
 
     // ------------------------------------------------------------------ ajustes
@@ -604,7 +612,7 @@ public final class Banco extends SQLiteOpenHelper {
 
     public JSONObject local(long id) throws Exception {
         try (Cursor c = getReadableDatabase().rawQuery(
-                "SELECT id, nome, ml, icone, ativo, tag_gravada, ordem, tipo FROM locais WHERE id=?", new String[]{String.valueOf(id)})) {
+                "SELECT id, nome, ml, icone, ativo, tag_gravada, ordem, tipo, lat, lng FROM locais WHERE id=?", new String[]{String.valueOf(id)})) {
             return c.moveToFirst() ? localJson(c) : null;
         }
     }
@@ -619,13 +627,15 @@ public final class Banco extends SQLiteOpenHelper {
         o.put("tagGravada", c.getLong(5));
         o.put("ordem", c.getInt(6));
         o.put("tipo", c.getString(7));
+        o.put("lat", c.isNull(8) ? JSONObject.NULL : (Object) c.getDouble(8));
+        o.put("lng", c.isNull(9) ? JSONObject.NULL : (Object) c.getDouble(9));
         return o;
     }
 
     public JSONArray locais() throws Exception {
         JSONArray a = new JSONArray();
         try (Cursor c = getReadableDatabase().rawQuery(
-                "SELECT id, nome, ml, icone, ativo, tag_gravada, ordem, tipo FROM locais ORDER BY ordem, id", null)) {
+                "SELECT id, nome, ml, icone, ativo, tag_gravada, ordem, tipo, lat, lng FROM locais ORDER BY ordem, id", null)) {
             while (c.moveToNext()) a.put(localJson(c));
         }
         return a;
@@ -872,6 +882,118 @@ public final class Banco extends SQLiteOpenHelper {
         return a;
     }
 
+    // ------------------------------------------------------------------ volumes mais usados
+
+    private static final long SESSENTA_DIAS = 60L * 24 * 60 * 60 * 1000;
+
+    /**
+     * Volumes mais registrados nos últimos 60 dias: {agua: {bebida: [ml…]}, urina: [ml…]}.
+     * Água: valores exatos que se repetiram (2 vezes ou mais). Urina: arredondada de 50 em 50 ml.
+     */
+    public JSONObject frequentes() throws Exception {
+        long desde = System.currentTimeMillis() - SESSENTA_DIAS;
+        JSONObject agua = new JSONObject();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT bebida, ml, COUNT(*) n, MAX(quando) u FROM registros WHERE quando>=? GROUP BY bebida, ml HAVING n>=2 ORDER BY bebida, n DESC, u DESC",
+                new String[]{String.valueOf(desde)})) {
+            while (c.moveToNext()) {
+                JSONArray lista = agua.optJSONArray(c.getString(0));
+                if (lista == null) { lista = new JSONArray(); agua.put(c.getString(0), lista); }
+                if (lista.length() < 6) lista.put(c.getInt(1));
+            }
+        }
+        JSONArray urina = new JSONArray();
+        for (int v : frequentesUrina(6)) urina.put(v);
+        JSONObject o = new JSONObject();
+        o.put("agua", agua);
+        o.put("urina", urina);
+        return o;
+    }
+
+    /** Volumes de urina mais anotados (de 50 em 50 ml), do mais comum ao menos. */
+    public java.util.List<Integer> frequentesUrina(int max) {
+        java.util.List<Integer> r = new java.util.ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT ((volume + 25) / 50) * 50 v, COUNT(*) n, MAX(quando) u FROM idas WHERE volume>0 AND quando>=? GROUP BY v ORDER BY n DESC, u DESC",
+                new String[]{String.valueOf(System.currentTimeMillis() - SESSENTA_DIAS)})) {
+            while (c.moveToNext() && r.size() < max) if (c.getInt(0) > 0) r.add(c.getInt(0));
+        }
+        return r;
+    }
+
+    // ------------------------------------------------------------------ banheiro pela localização
+
+    /** Guarda onde fica o banheiro (aprendido pela tag ou salvo na hora). Aprendido: aproxima aos poucos. */
+    public void localizarBanheiro(long id, double lat, double lng, boolean aprendido) throws Exception {
+        JSONObject l = local(id);
+        if (l == null || !"banheiro".equals(l.optString("tipo"))) throw new IllegalArgumentException("Banheiro não encontrado.");
+        double nLat = lat, nLng = lng;
+        if (aprendido && !l.isNull("lat") && !l.isNull("lng")) {
+            double d = Localizacao.distancia(l.getDouble("lat"), l.getDouble("lng"), lat, lng);
+            if (d <= 500) { nLat = l.getDouble("lat") * 0.8 + lat * 0.2; nLng = l.getDouble("lng") * 0.8 + lng * 0.2; }
+        }
+        ContentValues v = new ContentValues();
+        v.put("lat", nLat);
+        v.put("lng", nLng);
+        getWritableDatabase().update("locais", v, "id=?", new String[]{String.valueOf(id)});
+    }
+
+    public void esquecerLocalBanheiro(long id) {
+        ContentValues v = new ContentValues();
+        v.putNull("lat");
+        v.putNull("lng");
+        getWritableDatabase().update("locais", v, "id=? AND tipo='banheiro'", new String[]{String.valueOf(id)});
+    }
+
+    /**
+     * Banheiro mais provável agora, para uma ida sem tag (0 = nenhum):
+     * 1) com uma localização recente, o banheiro salvo mais perto (até ~150 m);
+     * 2) sem ela, o que você costuma usar neste horário (dia útil ou fim de semana).
+     */
+    public long banheiroProvavel() {
+        double[] aqui = Localizacao.recente(ctx);
+        if (aqui != null) {
+            long melhor = 0;
+            double menor = Double.MAX_VALUE;
+            try (Cursor c = getReadableDatabase().rawQuery(
+                    "SELECT id, lat, lng FROM locais WHERE tipo='banheiro' AND ativo=1 AND lat IS NOT NULL AND lng IS NOT NULL", null)) {
+                while (c.moveToNext()) {
+                    double d = Localizacao.distancia(aqui[0], aqui[1], c.getDouble(1), c.getDouble(2));
+                    if (d < menor) { menor = d; melhor = c.getLong(0); }
+                }
+            }
+            double limite = Math.max(150, Math.min(aqui[2] * 1.5, 400));
+            if (melhor > 0 && menor <= limite) return melhor;
+            if (melhor > 0 && aqui[2] <= 100) return 0; // está bem localizado e longe de todos os banheiros salvos
+        }
+        // Pelo histórico: mesmo tipo de dia, até 1h30 de diferença no horário.
+        Calendar agora = Calendar.getInstance();
+        boolean fimDeSemana = agora.get(Calendar.DAY_OF_WEEK) == Calendar.SATURDAY || agora.get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY;
+        int minuto = agora.get(Calendar.HOUR_OF_DAY) * 60 + agora.get(Calendar.MINUTE);
+        Map<Long, Integer> votos = new HashMap<>();
+        int total = 0;
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT i.quando, i.local_id FROM idas i JOIN locais l ON l.id=i.local_id WHERE l.ativo=1 AND l.tipo='banheiro' AND i.quando>=?",
+                new String[]{String.valueOf(System.currentTimeMillis() - SESSENTA_DIAS)})) {
+            Calendar q = Calendar.getInstance();
+            while (c.moveToNext()) {
+                q.setTimeInMillis(c.getLong(0));
+                boolean fds = q.get(Calendar.DAY_OF_WEEK) == Calendar.SATURDAY || q.get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY;
+                if (fds != fimDeSemana) continue;
+                int m = q.get(Calendar.HOUR_OF_DAY) * 60 + q.get(Calendar.MINUTE);
+                int dif = Math.abs(m - minuto);
+                if (Math.min(dif, 1440 - dif) > 90) continue;
+                Integer n = votos.get(c.getLong(1));
+                votos.put(c.getLong(1), (n == null ? 0 : n) + 1);
+                total++;
+            }
+        }
+        long melhor = 0;
+        int max = 0;
+        for (Map.Entry<Long, Integer> e : votos.entrySet()) if (e.getValue() > max) { max = e.getValue(); melhor = e.getKey(); }
+        return max >= 3 && max >= total * 0.6 ? melhor : 0;
+    }
+
     /** {total, noite} das idas de hoje. */
     public int[] idasDeHoje() {
         String h = hoje();
@@ -1025,6 +1147,7 @@ public final class Banco extends SQLiteOpenHelper {
         o.put("idas", idas(inicioDoDia(h), fimDoDia(h)));
         o.put("crises", crises(inicioDoDia(h), fimDoDia(h)));
         o.put("diario", diario());
+        o.put("frequentes", frequentes());
         return o;
     }
 
@@ -1061,8 +1184,8 @@ public final class Banco extends SQLiteOpenHelper {
             while (c.moveToNext()) aj.put(c.getString(0), c.getString(1));
         }
         o.put("ajustes", aj);
-        o.put("locais", tabela("SELECT id, nome, ml, icone, ativo, tag_gravada, ordem, tipo FROM locais",
-            new String[]{"id", "nome", "ml", "icone", "ativo", "tag_gravada", "ordem", "tipo"}));
+        o.put("locais", tabela("SELECT id, nome, ml, icone, ativo, tag_gravada, ordem, tipo, lat, lng FROM locais",
+            new String[]{"id", "nome", "ml", "icone", "ativo", "tag_gravada", "ordem", "tipo", "lat", "lng"}));
         o.put("idas", tabela("SELECT id, quando, local_id, urgencia, jato, ardor, sangue, cor, volume, nota, origem FROM idas ORDER BY quando",
             new String[]{"id", "quando", "local_id", "urgencia", "jato", "ardor", "sangue", "cor", "volume", "nota", "origem"}));
         o.put("crises", tabela("SELECT id, quando, tipo, dor, nota, prova, prova_tipo, prova_origem FROM crises ORDER BY quando",
@@ -1083,6 +1206,7 @@ public final class Banco extends SQLiteOpenHelper {
                 for (int i = 0; i < colunas.length; i++) {
                     if (c.isNull(i)) o.put(colunas[i], JSONObject.NULL);
                     else if (c.getType(i) == Cursor.FIELD_TYPE_INTEGER) o.put(colunas[i], c.getLong(i));
+                    else if (c.getType(i) == Cursor.FIELD_TYPE_FLOAT) o.put(colunas[i], c.getDouble(i));
                     else o.put(colunas[i], c.getString(i));
                 }
                 a.put(o);
@@ -1160,6 +1284,7 @@ public final class Banco extends SQLiteOpenHelper {
                 if (x == JSONObject.NULL) v.putNull(col);
                 else if (x instanceof Integer) v.put(col, (Integer) x);
                 else if (x instanceof Long) v.put(col, (Long) x);
+                else if (x instanceof Double || x instanceof Float) v.put(col, ((Number) x).doubleValue());
                 else if (x instanceof Number) v.put(col, ((Number) x).longValue());
                 else v.put(col, x.toString());
             }
